@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import {generateSecretKey,getPublicKey,finalizeEvent} from 'nostr-tools';
 import {hash} from '../network/core.mjs';
 import WebSocket from 'ws';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 await build({entryPoints:['network/worker.mjs'],outfile:'artifacts/network-worker.mjs',bundle:true,format:'esm',platform:'browser',target:'es2022'});
 const live=process.env.LIVE_NETWORK;
-const origin=live||'http://network.test',portalA=live?'http://127.0.0.1:9170':'http://one.test',portalB=live?'http://127.0.0.1:9171':'http://two.test';
+const origin=live||'http://network.test',portalA='http://127.0.0.1:9170',portalB='http://127.0.0.1:9171';
 const adminToken=live?readFileSync(process.env.ADMIN_TOKEN_FILE,'utf8').trim():'test-only-admin';
-const mf=live?{dispatchFetch:fetch,dispose:async()=>{}}:new Miniflare({workers:[{name:'network',modules:true,scriptPath:'artifacts/network-worker.mjs',compatibilityDate:'2025-01-01',compatibilityFlags:['nodejs_compat'],durableObjects:{NETWORK:{className:'SocialNetwork',useSQLite:true}},bindings:{NETWORK_ORIGIN:origin,PORTAL_ORIGINS:portalA+','+portalB,ADMIN_TOKEN:'test-only-admin'}}]});
+const mf=live?{dispatchFetch:fetch,dispose:async()=>{}}:new Miniflare({workers:[{name:'network',modules:true,scriptPath:'artifacts/network-worker.mjs',compatibilityDate:'2025-01-01',compatibilityFlags:['nodejs_compat'],durableObjects:{NETWORK:{className:'SocialNetwork',useSQLite:true}},bindings:{NETWORK_ORIGIN:origin,PORTAL_ORIGINS:portalA,ADMIN_TOKEN:'test-only-admin'}}]});
 const sk=generateSecretKey(),sk2=generateSecretKey(),pk=getPublicKey(sk);
 const sign=(key,kind,tags=[],content='')=>finalizeEvent({kind,tags,content,created_at:Math.floor(Date.now()/1000)},key);
 async function req(path,{key=sk,method='GET',body,portal=portalA,admin=false}={}){const raw=body?JSON.stringify(body):'';const tags=[['u',origin+path],['method',method],['nonce',crypto.randomUUID()]];if(raw)tags.push(['payload',hash(raw)]);return mf.dispatchFetch(origin+path,{method,headers:{origin:portal,authorization:admin?'Bearer '+adminToken:'Nostr '+Buffer.from(JSON.stringify(sign(key,27235,tags))).toString('base64'),...(raw?{'content-type':'application/json'}:{})},...(raw?{body:raw}:{})})}
@@ -27,5 +27,6 @@ try{
  const reply=sign(sk2,1,[['e',post.id,'','root']],'Reply from second portal');c.ws.send(JSON.stringify(['EVENT',reply]));assert.equal((await c.wait(m=>m[0]==='OK'&&m[1]===reply.id))[2],true);
  const snapshot=await (await req('/admin/export',{admin:true})).json();assert.equal(snapshot.tables.events.length,2);assert.equal(snapshot.tables.members.length,2);
  assert.equal((await req('/admin/import',{admin:true,method:'POST',body:snapshot})).status,409);
+ if(live&&process.env.QA_STATE_FILE){writeFileSync(process.env.QA_STATE_FILE,JSON.stringify({origin,owner:Array.from(sk),second:Array.from(sk2)}),{mode:0o600});const before=await(await req('/admin/status',{admin:true})).json();await new Promise(r=>setTimeout(r,25000));const after=await(await req('/admin/status',{admin:true})).json();c.ws.send(JSON.stringify(['REQ','after-idle',{kinds:[1],limit:10}]));await c.wait(m=>m[0]==='EOSE'&&m[1]==='after-idle');console.log('Idle attachment recovery:',JSON.stringify({newInstance:before.boot!==after.boot,sockets:after.sockets}));}
  a.ws.close();c.ws.close();console.log('PASS: '+(live?'LIVE Cloudflare':'local workerd')+' SQLite DO; two origins, NIP42/98 membership, note/reply, reconnect history, denied outsider/origin, exact snapshot');
 }finally{await mf.dispose()}

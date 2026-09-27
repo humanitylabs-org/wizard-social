@@ -16,9 +16,10 @@ for(const f of ['portal.mjs','package.json','package-lock.json'])cpSync(join(sou
 cpSync(join(source,'Dockerfile'),join(stage,`wizard-social-${version}`,'Dockerfile'));
 cpSync(join(source,'dist'),join(app,'dist'),{recursive:true});
 for(const f of listFiles(source).filter(f=>/^preview(?:\/|[-_].*\.mjs$)/.test(f))) {const dest=join(app,f);mkdirSync(dirnameOf(dest),{recursive:true});cpSync(join(source,f),dest);}
-writeFileSync(join(app,'release.json'),stable({version,protocol:1,apiCompatibility:'v1 accepts v1 and v0 (N-1)',entry:'portal.mjs'})+'\n',{mode:0o644});
+writeFileSync(join(app,'release.json'),stable({version,protocol:1,apiCompatibility:'protocol 1; same-protocol adjacent product releases',entry:'portal.mjs'})+'\n',{mode:0o644});
+run('npm',['ci','--omit=dev','--ignore-scripts'],{cwd:app});
 mkdirSync(out,{recursive:true,mode:0o700});const artifact=`wizard-social-${version}.tar.gz`;run('tar',['--sort=name','--mtime=@0','--owner=0','--group=0','--numeric-owner','-czf',join(out,artifact),'-C',stage,`wizard-social-${version}`]);
-const manifest={artifact,apiCompatibility:'v1 accepts v1 and v0 (N-1)',files:listFiles(app).map(path=>({path,sha256:sha256(readFileSync(join(app,path)))})),protocol:1,publisher,sha256:sha256(readFileSync(join(out,artifact))),version};
+const manifest={artifact,dockerBase:'node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402',apiCompatibility:'protocol 1; same-protocol adjacent product releases',files:listFiles(app).map(path=>({path,sha256:sha256(readFileSync(join(app,path)))})),protocol:1,publisher,sha256:sha256(readFileSync(join(out,artifact))),version};
 writeFileSync(join(out,'manifest.json'),stable(manifest)+'\n',{mode:0o644});
 writeFileSync(join(out,'manifest.sig'),sign(null,Buffer.from(stable(manifest)),readFileSync(keyPath)).toString('base64')+'\n',{mode:0o644});
 rmSync(stage,{recursive:true,force:true});console.log(JSON.stringify({ok:true,bundle:out,artifact,version,protocol:1}));

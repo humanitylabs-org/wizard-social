@@ -1,56 +1,100 @@
-# Install Wizard Social 0.2.0
+# Agent installation instructions — Wizard Social 0.2.0
 
-This is a local, signed release-bundle workflow. It intentionally does **not** fetch a URL or execute a remote install script. Publication destination remains a release gate: replace `<REPOSITORY_RELEASE_URL>` only after the repository namespace and visibility are approved.
+## Outcome
 
-## Preconditions and human gates
+Install a **personal portal on your user's own host**, join the supplied Nostr network, and return the user's own HTTPS URL. Each member keeps their own identity and feed preferences. Never send them to the network owner's portal to sign up.
 
-- Node.js **22+**, `npm`, GNU/BSD `tar`, and a local release bundle directory received through an approved channel.
-- Docker is the preferred runtime. The supplied Docker path needs a working Docker daemon. `--runtime node` is the tested fallback for a host-managed process; it is not a systemd unit by itself. A systemd operator must point `ExecStart` at the installed immutable `app/portal.mjs` and keep the same explicit environment.
-- Obtain the publisher's Ed25519 **public** key through a separate trusted bootstrap channel and verify its fingerprint with the publisher. Do not accept a key downloaded with an update bundle. Publisher private keys stay in release CI/HSM; installer scripts never generate keys.
-- Choose and approve HTTPS/domain termination separately. The portal binds loopback by default (`127.0.0.1`); expose it only through an operator-configured HTTPS reverse proxy. Confirm `PUBLIC_ORIGIN` is the final HTTPS origin before installing.
-- Obtain the exact shared `NETWORK_API` URL and make the human identity/key enrollment and Cloudflare access decisions separately. Never put owner keys in a release bundle.
+Repository: `defleur-agents/wizard-social` (currently private; obtain repository access or the publisher's installation kit before proceeding).
+Network: `https://relay.wizard001.com`
+Publisher: `wizard-social-release`
+Publisher public-key fingerprint (SHA-256 of DER SPKI):
+`87985416ee733a054f98f22e9bda95d7defab9fa946d0580f4f5d641f47f8bcc`
 
-## Package a release (publisher only)
+## 1. Preflight and obtain the signed release
 
-Build `dist/` first, then sign on the trusted publisher system. `portal.mjs` is the Node 22 portal entry point supplied by the application lane. The source must contain `portal.mjs`, `package.json`, `package-lock.json`, built `dist/`, `Dockerfile`, and any `preview/*.mjs` or `preview-*.mjs` files.
+Use Node 22+, `tar`, and GitHub CLI for repository downloads. Prefer a working Docker daemon. On Linux without Docker, select user-systemd. Select `node` only if another supervisor will manage the process or for a temporary test.
 
 ```sh
-node scripts/release.mjs --source . --out ./release-0.2.0 --version 0.2.0 \
-  --publisher wizard-social-release --signing-key /secure/path/publisher-ed25519-private.pem
+gh repo clone defleur-agents/wizard-social
+cd wizard-social
+git checkout v0.2.0
+mkdir release
+gh release download v0.2.0 --repo defleur-agents/wizard-social --dir release
 ```
 
-The output directory is immutable: `wizard-social-0.2.0.tar.gz`, `manifest.json`, and detached `manifest.sig`. The manifest signs the artifact digest, version, protocol, and publisher identity. Never overwrite it in place.
+A supplied installation kit contains the same source/tooling and release directory; it is an alternative transport, not a different release. The first installation trusts the approved source and fingerprint. Later updates must retain the pin.
 
-## First install
+Verify the shipped public key before installing:
 
-All portal values are explicit. Use a dedicated state/data directory outside the code checkout.
+```sh
+node --input-type=module -e "import{readFileSync}from'node:fs';import{publisherFingerprint}from'./deployment/portable/lib.mjs';if(publisherFingerprint(readFileSync('publisher-public.pem'))!=='87985416ee733a054f98f22e9bda95d7defab9fa946d0580f4f5d641f47f8bcc')process.exit(1);console.log('Publisher pin verified')"
+```
+
+Choose an unused loopback port and a **personal HTTPS origin** using the host's existing private ingress or outbound tunnel. Avoid opening a public host port. Ask for missing domain/account permission through the agent's normal secure access workflow; do not invent domain credentials or replace their current apps. The host serving this portal is trusted with its browser code.
+
+## 2. Install
+
+Replace the example paths, port and personal origin below with actual values. Keep data outside release code. On a Docker host:
 
 ```sh
 node scripts/install.mjs \
-  --bundle /approved/media/release-0.2.0 \
-  --install-dir /srv/wizard-social \
-  --data-dir /srv/wizard-social-data \
-  --public-origin https://portal.example.invalid \
-  --network-api https://network.example.invalid \
+  --bundle ./release \
+  --install-dir "$HOME/.local/share/wizard-social-install" \
+  --data-dir "$HOME/.local/share/wizard-social-data" \
+  --public-origin https://YOUR-PERSONAL-PORTAL \
+  --network-api https://relay.wizard001.com \
   --port 8787 \
   --publisher wizard-social-release \
-  --publisher-key /approved/media/publisher-ed25519-public.pem \
+  --publisher-key ./publisher-public.pem \
   --runtime docker
 ```
 
-`--runtime docker` builds from the verified local artifact and publishes only `127.0.0.1:PORT`. If Docker is unavailable, use `--runtime node`; supervise that loopback-only process with the reviewed `deployment/portable/wizard-social-node.service.template` (replace immutable release and `/etc/wizard-social/portal.env` paths after each approved update). The release still runs `npm ci --omit=dev` from its included lockfile, so Node mode needs registry access (or a pre-populated approved npm cache).
+Use `--runtime systemd` on Linux when Docker is unavailable. This installs a user unit with restart and reboot persistence (the user service manager must itself run at boot). No root/host Docker socket is passed to the application. Source-update tools still have their ordinary host user's installation authority.
 
-## Check, update, rollback, and diagnose
+The signed bundle includes production dependencies; installation never runs npm lifecycle scripts. Docker builds from a digest-pinned Node base and runs its built image ID. Its port is published only on `127.0.0.1`.
+
+Optional interactive tweets require a second HTTPS origin that routes **only `/embed/tweet`** to this portal, preserving the original Host header or setting the trusted ingress marker `X-Wizard-Social-Surface: embed`. Set `--embed-origin https://YOUR-EMBED-ORIGIN`. Keep that origin distinct from the app. Without it, readable tweet/article cards work and interactive widgets gracefully fall back. A reverse proxy must forward `Authorization` and `X-Network-Authorization` unchanged; disable API response caching. The main portal must not expose `/embed/tweet` as a same-origin document.
+
+## 3. Enroll the human, preserve their key
+
+Return one already-prepared personal-portal link:
+`https://YOUR-PERSONAL-PORTAL/#invite=SUPPLIED_TOKEN&network=https%3A%2F%2Frelay.wizard001.com`
+
+Treat the one-use invitation token as a capability: keep it out of public repositories, issues and logs. The shared relay verifies the invitation and signed proof, then enrolls the new portal origin. Existing members register a new portal with signed NIP-98 proof; no Cloudflare API credential is needed on member hosts.
+
+The human connects a NIP-07 signer, imports their own recovery backup, or creates a key if they have none. **The agent never handles the owner's secret or passphrase.** Supply their actual name at the onboarding screen. Existing browser pilot users encrypt their existing identity in place; preserve the same public key.
+
+Have them download their encrypted recovery backup, keep its passphrase separately, and choose who to follow. Browser custody is an MVP limitation; importing the key into a native signer later preserves identity but does not erase prior copies or promote it to a system-approval root.
+
+## 4. Verify before handing it over
 
 ```sh
-node scripts/update-check.mjs --install-dir /srv/wizard-social --bundle /approved/media/release-next
-node scripts/update-apply.mjs --install-dir /srv/wizard-social --bundle /approved/media/release-next
-node scripts/doctor.mjs --install-dir /srv/wizard-social
-node scripts/rollback.mjs --install-dir /srv/wizard-social
+node scripts/doctor.mjs --install-dir "$HOME/.local/share/wizard-social-install"
 ```
 
-An update validates the pre-pinned publisher identity, signature, and artifact hash before extraction. It locks the install, makes a pre-migration data backup, stops the old runtime, starts and checks `/health`, and only then switches state. A failed health check restores the backup and old runtime and exits nonzero; an unsuccessful compensating rollback also exits nonzero. Releases stay under `INSTALL_DIR/releases`; state, backups, logs, and identity data are outside them.
+Check the HTTPS page and `/api/config`: it must name the expected shared network. Open the actual personal URL on mobile. Verify membership, following and history. Posting a human-attributed test requires the human's explicit action. Never fabricate a human post or read their browser secrets for QA. Use disposable identities on a separate QA network for automated write tests.
 
-Current application semver is **0.2.0**. `/health` is JSON with `ok`, `version: "0.2.0"`, and `protocol: 1`. API protocol v1 accepts v1 and v0 (N-1); a future protocol removal requires a staged compatibility release.
+## 5. Updates
 
-Publication placeholder: `<REPOSITORY_RELEASE_URL>`.
+```sh
+node scripts/check-latest.mjs --install-dir "$HOME/.local/share/wizard-social-install" --repository defleur-agents/wizard-social
+```
+
+This downloads inert release assets and verifies them against the installed publisher pin. It prints the exact verified bundle path and whether a newer stable release exists. It never executes or applies downloaded code. To apply an approved update:
+
+```sh
+node scripts/update-apply.mjs --install-dir "$HOME/.local/share/wizard-social-install" --bundle /EXACT/VERIFIED/BUNDLE
+node scripts/doctor.mjs --install-dir "$HOME/.local/share/wizard-social-install"
+```
+
+The updater confirms the old runtime has stopped, stages and verifies a complete data backup, starts the candidate, checks health, and commits state atomically. Failed startup restores the original local data/runtime. Normal updates reject downgrades and altered publisher keys.
+
+```sh
+node scripts/rollback.mjs --install-dir "$HOME/.local/share/wizard-social-install"
+```
+
+Explicit rollback uses the prior immutable code and its saved pre-update local data. It can remove local preference changes since the update; the shared relay's signed posts are unaffected. API protocol 1 supports adjacent product releases that use protocol 1. This does not claim compatibility with an unimplemented older protocol.
+
+## Future relay operators
+
+Use `scripts/deploy_network.py` with your own Cloudflare token supplied through secure environment injection, your explicit zone, hostname and account. It provisions a Worker/SQLite Durable Object and verifies domain bindings. The generated admin token stays in an operator-only directory. Members need neither that token nor their own relay. Network export/import and invitation administration are operator functions; keep them separate from owner signing.

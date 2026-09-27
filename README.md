@@ -1,60 +1,51 @@
-# Wizard Social 0.1
+# Wizard Social 0.2.0
 
-A working invitation-only Nostr social network. Canonical app: https://social.wizard001.com/ · Relay: wss://social.wizard001.com/relay
+Personal, agent-hosted Nostr portals sharing an invitation-only network. Each person hosts their own portal; the shared relay distributes signed events. Following and chronological display happen on each client. No recommendation injection.
 
-## Product
+## Install with your agent
 
-A phone-first, installable web app for link curation and conversation. Follow specific members or deliberately choose Everyone; posts are chronological, with no recommendation injection. Link + commentary, profiles, threaded replies, likes/unlikes, author-only deletion, mute, personal saved posts, owner-issued one-use invitations, key backup/restore, signed-event export, share-target route, retained drafts, explicit relay acknowledgement, and safe retry.
+Read [the agent installation instructions](docs/INSTALL.md). Repository access is currently private. Releases contain a signed, versioned bundle and installation/update tools; use a tagged release, not an unattended pull of a moving branch.
 
-Custom focused client using nostr-tools, not a Coracle fork. Claude Fable provided the design review; Archimedes implemented and exercised the complete system. The empty-feed guide is UI copy, never a fabricated user event. Test accounts and test posts are removed after each live QA run.
+The initial network is `https://relay.wizard001.com` (`wss://relay.wizard001.com/relay`). An invitation admits one identity, not a host. Install your personal portal first, then open its invitation fragment there. The signed join/registration flow enrolls your HTTPS portal origin without requesting Cloudflare administrator credentials.
 
-## Privacy and identity
+## Identity and privacy
 
-- Public app shell. Private reads and writes require an admitted Nostr public key.
-- Signed events and metadata are plaintext at the server. This is access-controlled privacy, **not E2E encryption**. Members and the operator can read group content; copies held by another client cannot be recalled.
-- Member identities are generated in the browser or supplied by a NIP-07 signer. No server-held signing keys. Local browser keys are stored in localStorage, so preserving a recovery-key download matters. Export is an explicitly labelled plaintext secret file; keep it in a password manager. Sign-out clears the app's local namespace.
-- Browser HTTP operations use short-lived, payload-bound NIP-98 signatures plus replay rejection. Relay read/write uses fresh NIP-42 challenge authentication. Event signatures, admitted authors, timestamps, size ceilings, rate limits and relevant kinds are enforced server-side.
-- Invitations carry random 192-bit capabilities in URL fragments. The invitations table holds hashes; owner-only command receipts retain issued links for idempotent recovery. Invitations last 14 days and admit one key. Bootstrap owner invitation is delivered only to James; no one is contacted automatically.
-- Saves are private per-member HTTP preferences. Follows and mute lists are signed relay events visible inside the group.
-- Link cards are generated from the URL alone. No authenticated-X scraping, external favicons, image proxies, arbitrary URL fetches or automatic title extraction.
-- Browser service worker handles only same-origin navigation fallback and does not cache API responses or feed content. CSP restricts scripts, connections and images to this origin.
+- Connect a NIP-07 signer, restore your own key, or create a key only when you do not have one.
+- Browser-created/imported local keys are stored as encrypted NIP-49 `ncryptsec` records. Reload locks signing. Back up the recovery file and keep its passphrase separately.
+- Existing pilot plaintext records require an in-browser, same-public-key encryption step. Nothing is silently replaced or promoted to a system approval identity.
+- Browser custody trusts the browser and the host delivering its JavaScript. Encryption at rest does not protect against hostile app code. Native Wizard signer/phone-held root authority is a later phase.
+- Owner secrets are never intentionally transmitted to the portal, relay or agent. Never paste recovery keys or passphrases into agent chat.
+- NIP-42 gates relay reads/writes; payload-bound NIP-98 gates HTTP operations. Portal-local requests additionally prove current network membership. Private saves stay on the personal portal.
+- The network operator can read events: membership protection is **not end-to-end encryption**. Members can retain copies. Follows and mute events are visible inside the group.
+- X/article cards use bounded, SSRF-protected fetches. Interactive tweets are opt-in and require a separate configured embed origin; readable cards remain available without widgets. Twitter receives requests only when a widget is loaded. Arbitrary uploads and private/authenticated-X scraping are outside this version.
 
-## Architecture
+## Components
 
-Node 22 + SQLite + ws on loopback port 9160. Standard Nostr kind 0 profiles, 1 notes/replies, 3 follows, 5 deletions, 7 reactions and 10000 mute lists. NIP-11 relay information is available at /relay. Limited pilot relay, not a full implementation of every Nostr extension.
+- `network/worker.mjs`: Cloudflare Worker + SQLite Durable Object, persisted socket authentication/subscriptions for hibernation, relay/member/invite endpoints, signed origin enrollment.
+- `portal.mjs`: personal Node 22+ portal, SQLite preferences/cache, isolated optional widget surface, no local social relay.
+- `src/identity.js`: local encrypted key and NIP-07 adapters; native and NIP-46 adapters can be added without changing identity.
+- `scripts/`: signed packaging, installation, GitHub update discovery, apply, health check, rollback, migration, backup.
+- `server.mjs`: retained legacy single-host pilot and regression-test fixture, not the portable release entry point.
 
-Dedicated Cloudflare Worker/custom domain -> strictly allowlisted fixed paths at the Access-authenticated apps.wizard001.com/wizard-social upstream -> existing route adapter -> loopback app. The Worker possesses an existing Access service credential in secret bindings; it never allows arbitrary paths/hosts and strips cookies and Access credentials from responses. All Nostr authorization remains at the origin. The share-artifact edge is uninvolved.
+Docker is preferred. Linux user-systemd is available when Docker is absent; plain Node mode is for temporary/test hosts or externally supervised setups. No public inbound VPS port is required when the portal is served through an existing private ingress or outbound tunnel. Hosting administration remains trusted in this pilot.
 
-The Worker compatibility date is pinned to the tested 2025-01-01 contract. A newer date gave a deceptive one-way WebSocket in live testing (server challenge arrived but client frames did not). Verification must include AUTH, REQ/EOSE and signed EVENT/OK round trips, never just HTTP 101. Both directions of the explicit WebSocketPair bridge register listeners before accept. Browser handshake deadlines and protocol keepalives recover from silent intermediary or origin-restart stalls.
-
-Private is the deployed mode. `MODE=public` supports public relay reads and authenticated writes on a **separate** database; protocol-tested but not exposed as a second user-facing product. The database records immutable visibility to prevent publishing old private content through a config change.
-
-## Run and verify
+## Verify
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 npm run build
-PORT=9160 PUBLIC_ORIGIN=http://127.0.0.1:9160 DATA_DIR=/path/to/private-data npm start
 npm test
-npm run test:browser
-LIVE=1 npm run test:browser
+node test/network.mjs
 ```
 
-The live browser suite deliberately restarts wizard-social.service and uses removable QA identities. Run during a maintenance window once real people have joined. Browser tests use Playwright Chromium; install with `npx playwright install chromium` if needed. QA includes two members, live posts/replies/likes, actual follow exclusion, deletions, private saves, reload, profile persistence, key export/import in a fresh context, server restart/reconnection, share-target prefill, Back/draft retention, invite controls, transient HTTP failure, mobile 360/390/430 widths, and desktop 1280. Screenshots and JSON receipts are under artifacts/ and excluded from git.
-
-The mobile share-target URL is browser-tested. Actual Samsung/Android share-sheet appearance and physical Back behavior remain handset checks; paste-a-link works independently. Automatic Wizard account provisioning, advanced weighting/discovery controls, rich media uploads, public-mode UI, and E2E groups are future slices.
+`test/network.mjs` uses real Cloudflare workerd locally. Live QA takes explicit `LIVE_NETWORK`, `ADMIN_TOKEN_FILE`, and optionally `QA_STATE_FILE`; use a disposable network. `test/portable-browser.mjs` runs real mobile-browser journeys against that QA relay and can use a second-host portal via `SECOND_PORTAL`. It creates QA members/posts—never point it at a human network. Production verification uses read-only checks and exact migration receipts.
 
 ## Operations
 
-- `systemctl --user status wizard-social.service`
-- `journalctl --user -u wizard-social.service` (no event bodies or secrets logged)
-- Persistent state: `/home/telos/.local/share/wizard-social/social.sqlite`, WAL enabled, restricted permissions.
-- `scripts/admin.mjs` creates an invitation with `DATA_DIR`, `PUBLIC_ORIGIN`, `INVITE_LABEL` and optional `INVITE_ROLE=owner`. Owner role is privileged; never put an owner link in a group chat.
-- `scripts/deploy_edge.py` reads the existing Access credential locally and uses the account-scoped Cloudflare token without printing either. It publishes only this Worker, reads back the domain/binding metadata, and disables alternate workers.dev preview ingress.
-- `scripts/backup.py` uses the SQLite online-backup API and verifies integrity. The user-systemd timer retains seven daily **local** backups. These are not off-host/disaster-recovery copies.
-- Safe deployment: `npm test && npm run build`, restart only this service if server code changed, exercise the live protocol/UI, then commit. Preserve the data directory. The frontend has content-versioned script/CSS links.
-- Rollback: restore a known code revision and rebuild, restart the app, redeploy its prior Worker if needed. Never reset the database to roll back frontend code. Restore a tested SQLite backup only as an explicit data-recovery action.
+Version 0.2 uses protocol 1. Adjacent product releases with protocol 1 interoperate; no compatibility with an invented protocol 0 is claimed. The updater rejects normal downgrades; explicit rollback selects the retained previous release and its pre-update local-data snapshot. The shared relay event history is not rolled back by a personal portal update.
 
-## Design evidence
+Updates verify a pinned publisher key and signed bundle digest. Production JS dependencies are included in the signed bundle. Docker's Node base is pinned by digest; activation builds without npm downloads and runs the resulting immutable image ID. Initial publisher trust comes from the approved installation instructions and fingerprint, not an update's replacement key.
 
-Raw design consultation and follow-up are in `/home/telos/context/sources/projects/wizard-social/`. Adopted: warm paper, restrained violet, editorial hierarchy, handset-first sheets, no fabricated social proof. Declined agent-added scope: encrypted-backup UI and owner-voiced guide; the implemented guide is explicitly application guidance.
+Use `scripts/backup-portable.mjs` for a consistent local SQLite backup plus Cloudflare network export. Backup files contain private group content and invitation receipts. Store them privately. `scripts/migrate-network.mjs` imports an exact snapshot into an empty relay, preserving signed event IDs, deletions, replaceable state, membership and invitation receipts. Freeze the old writer before final migration; run the rehearsal first. Per-person preferences export separately.
+
+Native signing, background agent curation, owner-attested agent identities, arbitrary remote signing, and multi-relay/E2EE are deliberately later phases.

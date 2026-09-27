@@ -1,7 +1,8 @@
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cache=new Map(),pending=new Map();let active=0;const queue=[];
 let request,appearance;const frames=new Set();
-export function configurePreviews(api,getTheme){request=api;appearance=getTheme}
+let allowedEmbedOrigin='';
+export function configurePreviews(api,getTheme,getEmbedOrigin=()=> ''){request=api;appearance=getTheme;allowedEmbedOrigin=getEmbedOrigin}
 export function previewShell(url,fallback){return `<div class="link-preview" data-preview-url="${escape(url)}">${fallback}</div>`}
 function draw(p){
  if(p.unavailable)return null;
@@ -17,7 +18,7 @@ async function loadTweet(el,p,button){
  const slot=el.querySelector('.preview-interactive');if(slot.firstChild){slot.replaceChildren();button.textContent='Load interactive tweet';return}
  button.disabled=true;button.textContent='Loading tweet…';let frame,state,timer;
  const blocked=()=>{if(!el.isConnected)return;clearTimeout(timer);if(frame){frame.remove();frames.delete(state)}slot.textContent='X’s embed is unavailable or blocked. The preview and original link still work.';slot.classList.add('preview-note');button.disabled=false;button.textContent='Close embed notice'};
- try{const result=await request('/api/preview-embed?url='+encodeURIComponent(p.url));if(!el.isConnected)return;const embedUrl=new URL(result.src);if(embedUrl.origin===location.origin||embedUrl.origin!==(location.hostname==='127.0.0.1'?'http://127.0.0.1:9167':'https://social-embed.wizard001.com')||embedUrl.pathname!=='/embed/tweet'||!/^\?token=[A-Za-z0-9_-]{32}$/.test(embedUrl.search))throw Error('Invalid embed');
+ try{const result=await request('/api/preview-embed?url='+encodeURIComponent(p.url));if(!el.isConnected)return;const embedUrl=new URL(result.src);if(embedUrl.origin===location.origin||embedUrl.origin!==(typeof allowedEmbedOrigin==='function'?allowedEmbedOrigin():allowedEmbedOrigin)||embedUrl.pathname!=='/embed/tweet'||!/^\?token=[A-Za-z0-9_-]{32}$/.test(embedUrl.search))throw Error('Invalid embed');
  frame=document.createElement('iframe');frame.title='Interactive X post';frame.sandbox='allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';frame.referrerPolicy='no-referrer';frame.setAttribute('credentialless','');frame.className='tweet-frame';frame.style.height='200px';frame.style.opacity='0';frame.src=result.src+'&theme='+appearance();slot.classList.remove('preview-note');slot.replaceChildren(frame);
  state={frame,id:result.tweetId,blocked,ready(height){if(!frame.isConnected)return;clearTimeout(timer);frame.style.opacity='1';frame.style.height=Math.max(150,Math.min(2400,height||600))+'px';button.disabled=false;button.textContent='Hide interactive tweet'}};frames.add(state);timer=setTimeout(blocked,18000);
  }catch{blocked()}
