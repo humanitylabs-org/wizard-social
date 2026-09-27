@@ -1,14 +1,15 @@
 {
   "name": "wizard-social",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "node portal.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:browser": "node test/browser.mjs",
-    "start:legacy": "node server.mjs"
+    "test:browser": "node test/identity-browser.mjs",
+    "start:legacy": "node server.mjs",
+    "test:portable-browser": "node test/portable-browser.mjs"
   },
   "dependencies": {
     "htmlparser2": "12.0.0",

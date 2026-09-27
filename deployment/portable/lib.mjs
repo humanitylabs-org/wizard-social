@@ -4,7 +4,7 @@ import {dirname,join,resolve} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 
 export const API_PROTOCOL=1;
-export const APP_VERSION='0.2.0';
+export const APP_VERSION='0.2.1';
 export function compareVersions(a,b){const parse=v=>{const m=/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v);if(!m)throw Error('Invalid semver');return {n:m.slice(1,4).map(Number),p:m[4]?.split('.')}};const x=parse(a),y=parse(b);for(let i=0;i<3;i++)if(x.n[i]!==y.n[i])return Math.sign(x.n[i]-y.n[i]);if(!x.p&&!y.p)return 0;if(!x.p)return 1;if(!y.p)return -1;for(let i=0;i<Math.max(x.p.length,y.p.length);i++){const l=x.p[i],r=y.p[i];if(l===r)continue;if(l===undefined)return -1;if(r===undefined)return 1;const ln=/^\d+$/.test(l),rn=/^\d+$/.test(r);if(ln&&rn)return Math.sign(Number(l)-Number(r));if(ln!==rn)return ln?-1:1;return l<r?-1:1}return 0}
 export const usage=(message)=>{throw Object.assign(new Error(message),{usage:true});};
 export function args(argv=process.argv.slice(2)) { const out={}; for(let i=0;i<argv.length;i++){const a=argv[i];if(!a.startsWith('--'))usage(`Unexpected argument: ${a}`);const k=a.slice(2);if(!k)usage('Empty option');if(k.includes('=')){const [name,...rest]=k.split('=');out[name]=rest.join('=');}else if(argv[i+1]&&!argv[i+1].startsWith('--'))out[k]=argv[++i];else out[k]=true;} return out; }

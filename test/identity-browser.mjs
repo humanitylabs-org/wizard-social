@@ -1,9 +1,10 @@
+import {tmpdir} from 'node:os';
 import {chromium,expect} from '@playwright/test';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {createApp} from '../server.mjs';
 
-const scratch=process.env.TMPDIR||'/home/telos/.hermes/cache/scratch';
+const scratch=tmpdir();
 const dataDir=mkdtempSync(join(scratch,'social-identity-browser-'));
 const app=createApp({dataDir,origin:'http://127.0.0.1:9183',port:9183});
 await app.listen();

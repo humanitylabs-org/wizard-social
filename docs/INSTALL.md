@@ -1,4 +1,4 @@
-# Agent installation instructions — Wizard Social 0.2.0
+# Agent installation instructions — Wizard Social 0.2.1
 
 ## Outcome
 
@@ -17,9 +17,9 @@ Use Node 22+, `tar`, and GitHub CLI for repository downloads. Prefer a working D
 ```sh
 gh repo clone defleur-agents/wizard-social
 cd wizard-social
-git checkout v0.2.0
+git checkout v0.2.1
 mkdir release
-gh release download v0.2.0 --repo defleur-agents/wizard-social --dir release
+gh release download v0.2.1 --repo defleur-agents/wizard-social --dir release
 ```
 
 A supplied installation kit contains the same source/tooling and release directory; it is an alternative transport, not a different release. The first installation trusts the approved source and fingerprint. Later updates must retain the pin.

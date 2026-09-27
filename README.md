@@ -1,4 +1,4 @@
-# Wizard Social 0.2.0
+# Wizard Social 0.2.1
 
 Personal, agent-hosted Nostr portals sharing an invitation-only network. Each person hosts their own portal; the shared relay distributes signed events. Following and chronological display happen on each client. No recommendation injection.
 

@@ -1,3 +1,4 @@
+import {tmpdir} from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -10,7 +11,7 @@ const key=()=>{const sk=generateSecretKey();return {sk,pk:getPublicKey(sk)}};
 const event=(k,kind,content='',tags=[])=>finalizeEvent({kind,content,tags,created_at:Math.floor(Date.now()/1000)},k.sk);
 async function request(app,k,path,method='GET',body,extra={}){const raw=body===undefined?'':JSON.stringify(body),tags=[['u',app.origin+path],['method',method],['nonce',randomUUID()]];if(raw)tags.push(['payload',hash(raw)]);const auth=event(k,27235,'',tags);const headers={Connection:'close',Authorization:'Nostr '+Buffer.from(JSON.stringify(auth)).toString('base64'),...extra};if(raw)headers['Content-Type']='application/json';const res=await fetch(app.origin+path,{method,headers,...(raw?{body:raw}:{})});return {status:res.status,data:await res.json(),auth,headers,raw};}
 async function client(app,k=null){const ws=new WebSocket(app.wsUrl),messages=[];ws.on('message',x=>messages.push(JSON.parse(x.toString())));await new Promise((r,j)=>{ws.once('open',r);ws.once('error',j)});const wait=async fn=>{for(let i=0;i<200;i++){const n=messages.findIndex(fn);if(n>=0)return messages.splice(n,1)[0];await new Promise(r=>setTimeout(r,10))}throw Error('Message timeout '+JSON.stringify(messages))};if(k){const a=await wait(x=>x[0]==='AUTH');const e=event(k,22242,'',[['relay',app.wsUrl],['challenge',a[1]]]);ws.send(JSON.stringify(['AUTH',e]));const ok=await wait(x=>x[0]==='OK'&&x[1]===e.id);assert.equal(ok[2],true)}return {ws,wait,messages,send:x=>ws.send(JSON.stringify(x)),close:()=>ws.close()};}
-const scratch=process.env.TMPDIR||'/home/telos/.hermes/cache/scratch';
+const scratch=tmpdir();
 test('private network complete protocol journey, replay/privacy gates, durable state',async()=>{
  const dir=mkdtempSync(join(scratch,'social-test-'));let app=createApp({dataDir:dir,origin:'http://127.0.0.1:9161',port:9161});await app.listen();
  let clients=[];
