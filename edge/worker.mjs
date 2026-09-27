@@ -1,16 +1,19 @@
 // This edge exposes only Wizard Social. No arbitrary upstream URLs or paths.
-const allowed=new Set(['/','/share','/health','/relay','/api/config','/api/join','/api/me','/api/members','/api/preferences','/api/invites','/api/export','/app.js','/style.css','/manifest.webmanifest','/sw.js','/icon.svg','/icon-192.png','/icon-512.png']);
+const allowed=new Set(['/','/share','/health','/relay','/api/config','/api/join','/api/me','/api/members','/api/preferences','/api/invites','/api/export','/api/preview','/api/preview-embed','/embed/tweet','/app.js','/style.css','/manifest.webmanifest','/sw.js','/icon.svg','/icon-192.png','/icon-512.png']);
 export default {async fetch(request,env){
  const u=new URL(request.url);
 
- if(u.hostname!=='social.wizard001.com'||!allowed.has(u.pathname)||u.username||u.password)return new Response('Not found',{status:404});
+ const embedHost=u.hostname==='social-embed.wizard001.com';
+ if((embedHost?u.pathname!=='/embed/tweet':u.hostname!=='social.wizard001.com'||!allowed.has(u.pathname)||u.pathname==='/embed/tweet')||u.username||u.password)return new Response('Not found',{status:404});
  if(!['GET','HEAD','POST','PUT'].includes(request.method))return new Response('Method not allowed',{status:405});
  if(request.headers.get('origin')&&request.headers.get('origin')!==u.origin)return new Response('Origin not allowed',{status:403});
- const target=new URL('https://apps.wizard001.com/wizard-social'+u.pathname+u.search);
+ const preview=['/api/preview','/api/preview-embed','/embed/tweet'].includes(u.pathname);
+ const target=new URL('https://apps.wizard001.com/'+(preview?'wizard-social-previews':'wizard-social')+u.pathname+u.search);
  const headers=new Headers();
  for(const k of ['accept','content-type','authorization','origin','upgrade','sec-websocket-protocol']){const v=request.headers.get(k);if(v)headers.set(k,v)}
  headers.set('CF-Access-Client-Id',env.ACCESS_ID);headers.set('CF-Access-Client-Secret',env.ACCESS_SECRET);
  headers.set('User-Agent','WizardSocialEdge/0.1');
+ headers.set('X-Wizard-Social-Surface',embedHost?'embed':'app');
  headers.set('X-Wizard-Social-Client',request.headers.get('CF-Connecting-IP')||'unknown');
  let response;
  try{response=await fetch(target,{method:request.method,headers,body:['POST','PUT'].includes(request.method)?request.body:undefined,redirect:'manual',cf:{cacheTtl:0,cacheEverything:false}})}catch{return new Response('Network temporarily unavailable',{status:502})}
@@ -27,6 +30,7 @@ export default {async fetch(request,env){
  }
  if(response.status>=300&&response.status<400)return new Response('Network temporarily unavailable',{status:502});
  const safe=new Headers(response.headers);for(const k of ['set-cookie','cf-access-jwt-assertion','cf-access-client-id','cf-access-client-secret'])safe.delete(k);
+ if(!preview&&safe.has('Content-Security-Policy'))safe.set('Content-Security-Policy',safe.get('Content-Security-Policy')+"; frame-src https://social-embed.wizard001.com");
  safe.set('Cache-Control','no-store, no-transform');safe.set('X-Robots-Tag','noindex, nofollow');
  return new Response(response.body,{status:response.status,headers:safe});
 }};

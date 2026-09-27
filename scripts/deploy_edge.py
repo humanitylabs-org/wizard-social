@@ -12,11 +12,14 @@ url=f'{base}/accounts/{ACCOUNT}/workers/scripts/wizard-social-edge'
 r=requests.put(url,headers=h,files={'metadata':('metadata',json.dumps(metadata),'application/json'),'worker.mjs':('worker.mjs',script.read_bytes(),'application/javascript+module')},timeout=60).json()
 assert r.get('success'),str(r.get('errors'))
 print('Worker published',r.get('result',{}).get('id'))
-r=requests.put(f'{base}/accounts/{ACCOUNT}/workers/domains',headers=h,json={'hostname':'social.wizard001.com','service':'wizard-social-edge','environment':'production','zone_id':ZONE},timeout=60).json()
-assert r.get('success'),str(r.get('errors'))
-print('Domain attached',r.get('result',{}).get('hostname'))
+for hostname in ['social.wizard001.com','social-embed.wizard001.com']:
+ r=requests.put(f'{base}/accounts/{ACCOUNT}/workers/domains',headers=h,json={'hostname':hostname,'service':'wizard-social-edge','environment':'production','zone_id':ZONE},timeout=60).json()
+ assert r.get('success'),str(r.get('errors'))
+ print('Domain attached',r.get('result',{}).get('hostname'))
 r=requests.get(f'{base}/accounts/{ACCOUNT}/workers/domains',headers=h,timeout=30).json()
-assert r.get('success');d=[x for x in r['result'] if x['hostname']=='social.wizard001.com'];assert len(d)==1 and d[0]['service']=='wizard-social-edge';print('Domain readback verified')
+assert r.get('success')
+for hostname in ['social.wizard001.com','social-embed.wizard001.com']:
+ d=[x for x in r['result'] if x['hostname']==hostname];assert len(d)==1 and d[0]['service']=='wizard-social-edge';print('Domain readback verified',hostname)
 r=requests.get(url+'/settings',headers=h,timeout=30).json();assert r.get('success');assert {x['name'] for x in r['result']['bindings']}=={'ACCESS_ID','ACCESS_SECRET'};print('Secret binding names verified')
 r=requests.post(url+'/subdomain',headers=h,json={'enabled':False,'previews_enabled':False},timeout=30).json();assert r.get('success');
 r=requests.get(url+'/subdomain',headers=h,timeout=30).json();assert r.get('success') and r['result']['enabled'] is False;print('Alternate preview ingress disabled and verified')

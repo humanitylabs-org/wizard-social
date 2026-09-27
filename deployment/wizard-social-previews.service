@@ -1,0 +1,26 @@
+[Unit]
+Description=Wizard Social cached link previews and isolated X embeds
+After=network-online.target wizard-social.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/telos/apps/wizard-social
+Environment=NODE_ENV=production
+Environment=PREVIEW_PORT=9164
+Environment=PUBLIC_ORIGIN=https://social.wizard001.com
+Environment=EMBED_ORIGIN=https://social-embed.wizard001.com
+Environment=SOCIAL_DB=/home/telos/.local/share/wizard-social/social.sqlite
+Environment=PREVIEW_DATA_DIR=/home/telos/.local/share/wizard-social-previews
+ExecStart=/home/telos/.local/bin/node /home/telos/apps/wizard-social/preview-server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/telos/.local/share/wizard-social-previews
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target
