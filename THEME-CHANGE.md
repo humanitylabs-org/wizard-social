@@ -1,0 +1,2 @@
+# Dark-default change
+Request: dark mode by default, toggle in Me. Scope: client palette, local theme preference, manifest chrome. Fable supplies the dark palette; existing layout and light styling retained. Acceptance: fresh/existing no-preference devices dark; Me switch toggles without navigation or profile-draft loss; reload retains choice; live bytes match tested candidate. No server, relay, data, or identity changes. Test isolated member journey, then publish static assets with no service restart.
