@@ -1,0 +1,25 @@
+# Copy to /etc/systemd/system/wizard-social.service after replacing paths.
+# This is the Node fallback; Docker is the preferred runtime when a daemon exists.
+[Unit]
+Description=Wizard Social portal (immutable release)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wizard-social
+Group=wizard-social
+WorkingDirectory=/srv/wizard-social/releases/0.2.0/app
+EnvironmentFile=/etc/wizard-social/portal.env
+Environment=BIND_HOST=127.0.0.1
+Environment=WIZARD_SOCIAL_PROTOCOL=1
+ExecStart=/usr/bin/node /srv/wizard-social/releases/0.2.0/app/portal.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/wizard-social-data
+
+[Install]
+WantedBy=multi-user.target
