@@ -1,0 +1,7 @@
+[Unit]
+Description=Consistent local backup of Wizard Social
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/telos/apps/wizard-social/scripts/backup.py
+UMask=0077
+NoNewPrivileges=true

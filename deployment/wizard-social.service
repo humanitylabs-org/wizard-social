@@ -1,0 +1,22 @@
+[Unit]
+Description=Wizard Social private Nostr network
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/telos/apps/wizard-social
+Environment=NODE_ENV=production
+Environment=PORT=9160
+Environment=PUBLIC_ORIGIN=https://social.wizard001.com
+Environment=NETWORK_MODE=private
+Environment=DATA_DIR=/home/telos/.local/share/wizard-social
+ExecStart=/home/telos/.local/bin/node /home/telos/apps/wizard-social/server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target
