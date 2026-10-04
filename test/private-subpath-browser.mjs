@@ -28,6 +28,9 @@ try{
  const context=await browser.newContext(),page=await context.newPage(),requests=[];
  page.on('request',entry=>requests.push(new URL(entry.url()).pathname));
  await page.goto(base,{waitUntil:'networkidle'});await page.waitForSelector('.onboarding');
+ assert.ok(!(await page.locator('body').innerText()).includes('is not defined'),'startup errors must not masquerade as successful onboarding');
+ await page.goto(base+'?text=Private%20share%20canary',{waitUntil:'networkidle'});
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ws:incoming')).text),'Private share canary');
  await page.evaluate(async()=>{await fetch('manifest.webmanifest');await fetch('sw.js')});
  assert.equal(await page.evaluate(()=>document.baseURI),base);
  assert.deepEqual(await page.evaluate(()=>navigator.serviceWorker.ready.then(registration=>({scope:registration.scope,script:registration.active.scriptURL}))),{scope:base,script:base+'sw.js'});

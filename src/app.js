@@ -53,7 +53,7 @@ async function refreshInvites(){if(me?.role==='owner'){inviteLinks=(await api('/
 async function start(){
  try{config=await fetch(appUrl('api/config'),{signal:AbortSignal.timeout(12000)}).then(r=>r.json());if(!config.relay||(config.protocol!==undefined&&config.protocol!==1))throw Error('This portal cannot join the configured network.');
  config.networkApi=new URL(config.networkApi||location.origin).origin;
- const params=new URLSearchParams(location.hash.replace(/^#/,'')),descriptorNetwork=params.get('network');
+ const q=new URLSearchParams(location.search),params=new URLSearchParams(location.hash.replace(/^#/,'')),descriptorNetwork=params.get('network');
  if(descriptorNetwork){let received;try{received=new URL(descriptorNetwork).origin}catch{throw Error('This invitation has an invalid network descriptor.')}if(received!==config.networkApi)throw Error('This invitation is for a different network. Open the portal configured for that network.');}
  inviteToken=params.get('invite')||sessionStorage.getItem('ws:invite')||'';
  if(inviteToken){sessionStorage.setItem('ws:invite',inviteToken);history.replaceState(null,'',appPath(''));}
