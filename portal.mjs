@@ -9,19 +9,21 @@ import {buildPreview,publicUrl,tweetId} from './preview-fetch.mjs';
 import {embedDocument} from './preview-server.mjs';
 const ROOT=fileURLToPath(new URL('.',import.meta.url)),hash=s=>createHash('sha256').update(s).digest('hex'),now=()=>Math.floor(Date.now()/1000),fail=(code,message)=>Object.assign(Error(message),{code});
 const VERSION=existsSync(join(ROOT,'release.json'))?JSON.parse(readFileSync(join(ROOT,'release.json'),'utf8')).version:'0.2.1';
-export function createPortal({origin=process.env.PUBLIC_ORIGIN,networkApi=process.env.NETWORK_API,embedOrigin=process.env.EMBED_ORIGIN||'',dataDir=process.env.DATA_DIR||join(ROOT,'data'),port=Number(process.env.PORT||9160),host=process.env.BIND_HOST||'127.0.0.1',fetchPreview=buildPreview}={}){
- for(const v of [origin,networkApi,...(embedOrigin?[embedOrigin]:[])]){const u=new URL(v);if(u.origin!==v||u.username||u.password||!(['https:'].includes(u.protocol)||(u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname))))throw Error('Use HTTPS origins (or localhost for testing)')}
+export function createPortal({origin=process.env.PUBLIC_ORIGIN,networkApi=process.env.NETWORK_API,embedOrigin=process.env.EMBED_ORIGIN||'',privateOrigin=process.env.PRIVATE_ORIGIN||'',basePath=process.env.BASE_PATH||'',dataDir=process.env.DATA_DIR||join(ROOT,'data'),port=Number(process.env.PORT||9160),host=process.env.BIND_HOST||'127.0.0.1',fetchPreview=buildPreview}={}){
+ for(const v of [origin,networkApi,...(embedOrigin?[embedOrigin]:[]),...(privateOrigin?[privateOrigin]:[])]){const u=new URL(v);if(u.origin!==v||u.username||u.password||!(['https:'].includes(u.protocol)||(u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname))))throw Error('Use HTTPS origins (or localhost for testing)')}
+ if((privateOrigin&&!basePath)||(!privateOrigin&&basePath)||!/^$|^\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(basePath))throw Error('Private origin and a simple absolute base path must be configured together');
  if(embedOrigin===origin)throw Error('Embed origin must be isolated from key storage');
  mkdirSync(dataDir,{recursive:true,mode:0o700});const db=new DatabaseSync(join(dataDir,'portal.sqlite'));
  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS preferences(pubkey TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS auth_used(id TEXT PRIMARY KEY,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS previews(url TEXT PRIMARY KEY,json TEXT NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS tickets(token TEXT PRIMARY KEY,pubkey TEXT NOT NULL,tweet TEXT NOT NULL,expires INTEGER NOT NULL);');
  const inFlight=new Map(),rates=new Map();
- const common={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ${networkApi} ${networkApi.replace(/^http/,'ws')}; frame-src ${embedOrigin||"'none'"}; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`};
+ const common={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ${networkApi} ${networkApi.replace(/^http/,'ws')}; frame-src ${embedOrigin||"'none'"}; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`};
  const json=(res,status,value)=>{res.writeHead(status,{...common,'Content-Type':'application/json'});res.end(JSON.stringify(value))};
+ const surface=req=>req.headers['x-forwarded-prefix']===basePath&&privateOrigin?{origin:privateOrigin,base:privateOrigin+basePath}:{origin,base:origin};
  function rate(pk){const t=now();let r=rates.get(pk);if(!r||r.until<t)rates.set(pk,r={count:0,until:t+60});if(++r.count>150)throw fail(429,'Try again shortly');if(rates.size>1000)for(const[k,v]of rates)if(v.until<t)rates.delete(k)}
  async function authenticate(req,raw){
   const value=req.headers.authorization||'';let e;
   try{if(!value.startsWith('Nostr ')||value.length>12000)throw Error();e=JSON.parse(Buffer.from(value.slice(6),'base64'));if(e.kind!==27235||e.content!==''||Math.abs(e.created_at-now())>60||!Array.isArray(e.tags)||e.tags.length>16||!verifyEvent(e))throw Error()}catch{throw fail(401,'Invalid authorization')}
-  const tag=k=>e.tags.filter(t=>t[0]===k);if(tag('u').length!==1||tag('u')[0][1]!==origin+req.url||tag('method').length!==1||tag('method')[0][1]!==req.method||(raw&&(tag('payload').length!==1||tag('payload')[0][1]!==hash(raw))))throw fail(401,'Authorization target mismatch');
+  const tag=k=>e.tags.filter(t=>t[0]===k),requestSurface=surface(req);if(tag('u').length!==1||tag('u')[0][1]!==requestSurface.base+req.url||tag('method').length!==1||tag('method')[0][1]!==req.method||(raw&&(tag('payload').length!==1||tag('payload')[0][1]!==hash(raw))))throw fail(401,'Authorization target mismatch');
   db.prepare('DELETE FROM auth_used WHERE expires<?').run(now());try{db.prepare('INSERT INTO auth_used VALUES(?,?)').run(e.id,now()+125)}catch{throw fail(401,'Authorization already used')}
   rate(e.pubkey);
   const proof=req.headers['x-network-authorization'];if(typeof proof!=='string'||proof.length>12000)throw fail(401,'Network membership proof required');
@@ -29,8 +31,8 @@ export function createPortal({origin=process.env.PUBLIC_ORIGIN,networkApi=proces
   const member=(await r.json()).member;if(member?.pubkey!==e.pubkey)throw fail(403,'Network identity mismatch');return e.pubkey;
  }
  const server=http.createServer(async(req,res)=>{try{
-  if(req.url.length>4096)throw fail(414,'URL too long');const u=new URL(req.url,origin);
-  if(req.headers.origin&&req.headers.origin!==origin)throw fail(403,'Origin not allowed');
+  if(req.url.length>4096)throw fail(414,'URL too long');const requestSurface=surface(req),u=new URL(req.url,requestSurface.base);
+  if(req.headers.origin&&req.headers.origin!==requestSurface.origin)throw fail(403,'Origin not allowed');
   if(u.pathname==='/embed/tweet'){
    if(!embedOrigin||(req.headers.host!==new URL(embedOrigin).host&&req.headers['x-wizard-social-surface']!=='embed'))throw fail(403,'Use isolated embed origin');
    const token=u.searchParams.get('token')||'';if(!/^[A-Za-z0-9_-]{32}$/.test(token))throw fail(403,'Expired embed');
@@ -38,7 +40,7 @@ export function createPortal({origin=process.env.PUBLIC_ORIGIN,networkApi=proces
    const {html,csp}=embedDocument(t.tweet,u.searchParams.get('theme')==='light'?'light':'dark',origin,embedOrigin);res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':csp,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});return res.end(html);
   }
   if(req.method==='GET'&&u.pathname==='/health')return json(res,200,{ok:true,version:VERSION,protocol:1,role:'personal-portal',networkApi});
-  if(req.method==='GET'&&u.pathname==='/api/config')return json(res,200,{name:'Wizard Social',mode:'private',networkApi,relay:networkApi.replace(/^http/,'ws')+'/relay',embedOrigin,version:VERSION,protocol:1,inviteOnly:true});
+  if(req.method==='GET'&&u.pathname==='/api/config')return json(res,200,{name:'Wizard Social',mode:'private',networkApi,relay:networkApi.replace(/^http/,'ws')+'/relay',embedOrigin,portalBase:requestSurface.base,version:VERSION,protocol:1,inviteOnly:true});
   if(u.pathname.startsWith('/api/')){
    let raw='';for await(const b of req){raw+=b;if(Buffer.byteLength(raw)>24000)throw fail(413,'Request too large')}
    const pk=await authenticate(req,raw);
@@ -58,7 +60,7 @@ export function createPortal({origin=process.env.PUBLIC_ORIGIN,networkApi=proces
   }
   if(!['GET','HEAD'].includes(req.method))throw fail(405,'Method not allowed');
   const assets={'/':'index.html','/share':'index.html','/app.js':'app.js','/style.css':'style.css','/manifest.webmanifest':'manifest.webmanifest','/sw.js':'sw.js','/icon.svg':'icon.svg','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'};const file=assets[u.pathname];if(!file)throw fail(404,'Not found');
-  const mime=file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.webmanifest')?'application/manifest+json':file.endsWith('.svg')?'image/svg+xml':'image/png';res.writeHead(200,{...common,'Content-Type':mime});res.end(req.method==='HEAD'?undefined:readFileSync(join(ROOT,'dist',file)));
+  const mime=file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.webmanifest')?'application/manifest+json':file.endsWith('.svg')?'image/svg+xml':'image/png';res.writeHead(200,{...common,'Content-Type':mime});const body=file==='index.html'?readFileSync(join(ROOT,'dist',file),'utf8').replace('__BASE_HREF__',requestSurface.base+'/'):readFileSync(join(ROOT,'dist',file));res.end(req.method==='HEAD'?undefined:body);
  }catch(e){if(!res.headersSent)json(res,e.code||500,{error:e.code?e.message:'Portal request failed; please retry'})}});
  server.requestTimeout=20000;server.headersTimeout=10000;
  return {server,db,listen:()=>new Promise(r=>server.listen(port,host,r)),close:()=>new Promise(r=>server.close(()=>{db.close();r()}))};

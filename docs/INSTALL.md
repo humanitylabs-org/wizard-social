@@ -83,7 +83,8 @@ node scripts/check-latest.mjs --install-dir "$HOME/.local/share/wizard-social-in
 This downloads inert release assets and verifies them against the installed publisher pin. It prints the exact verified bundle path and whether a newer stable release exists. It never executes or applies downloaded code. To apply an approved update:
 
 ```sh
-node scripts/update-apply.mjs --install-dir "$HOME/.local/share/wizard-social-install" --bundle /EXACT/VERIFIED/BUNDLE
+node scripts/update-apply.mjs --install-dir "$HOME/.local/share/wizard-social-install" --bundle /EXACT/VERIFIED/BUNDLE \
+  --private-origin https://private.wizard001.com --base-path /wizard-social
 node scripts/doctor.mjs --install-dir "$HOME/.local/share/wizard-social-install"
 ```
 
