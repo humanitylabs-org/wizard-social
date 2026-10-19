@@ -8,7 +8,8 @@ export default {async fetch(request,env){
  if(!['GET','HEAD','POST','PUT'].includes(request.method))return new Response('Method not allowed',{status:405});
  if(request.headers.get('origin')&&request.headers.get('origin')!==u.origin)return new Response('Origin not allowed',{status:403});
  const preview=['/api/preview','/api/link-preview','/api/preview-embed','/embed/tweet'].includes(u.pathname);
- const target=new URL('https://apps.wizard001.com/wizard-social'+u.pathname+u.search);
+ if(!env.UPSTREAM_ORIGIN)return new Response('Network temporarily unavailable',{status:503}); // the operator's own portal origin, set at deploy
+ const target=new URL(env.UPSTREAM_ORIGIN.replace(/\/+$/,'')+'/wizard-social'+u.pathname+u.search);
  const headers=new Headers();
  for(const k of ['accept','content-type','authorization','x-network-authorization','origin','upgrade','sec-websocket-protocol']){const v=request.headers.get(k);if(v)headers.set(k,v)}
  headers.set('CF-Access-Client-Id',env.ACCESS_ID);headers.set('CF-Access-Client-Secret',env.ACCESS_SECRET);
