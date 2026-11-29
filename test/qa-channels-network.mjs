@@ -6,6 +6,10 @@
 // <port+1> (member A) and <port+2> (member B), enrols both members with fresh keys, and prints one JSON line:
 // {ready, network, portals:{a,b}, members:{a:{name,pubkey,ncryptsec},b:{...}}, passphrase}. Restore each member in
 // their portal with "Restore from backup" (the ncryptsec and the passphrase), the same as a person moving phones.
+//
+// The whole two-person journey with Wizard Signal: run `npm ci --ignore-scripts && npm run build` here, then in a
+// clone of humanitylabs-org/wizard-signal (default branch) run `python3 qa-pooling.py --social <this checkout>`.
+// It starts this fixture itself plus one Signal per member (channels switch on, connected to their portal).
 import {build} from 'esbuild';
 import {Miniflare} from 'miniflare';
 import {mkdtempSync} from 'node:fs';
