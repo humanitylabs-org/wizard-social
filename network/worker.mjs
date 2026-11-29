@@ -1,6 +1,6 @@
 import {createNetwork,now,fail,hash,randomToken} from './core.mjs';
 import {matchFilter} from 'nostr-tools';
-const VERSION='0.2.1';
+const VERSION='0.3.0';
 const headers={'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-wizard-protocol':'1'};
 const json=(v,status=200,extra={})=>new Response(JSON.stringify(v),{status,headers:{...headers,...extra}});
 export default {fetch(request,env){return env.NETWORK.get(env.NETWORK.idFromName('network-v1')).fetch(request)}};
