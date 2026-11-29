@@ -58,10 +58,10 @@ export class SocialNetwork {
   msg=JSON.parse(message);if(!Array.isArray(msg))throw fail(400,'Invalid message');const [type,id,...rest]=msg;
   if(type==='AUTH'){
    const e=id,t=k=>e.tags.filter(x=>x[0]===k);
-   if(!this.net.validEvent(e)||e.kind!==22242||e.content!==''||Math.abs(e.created_at-now())>60||t('challenge').length!==1||t('challenge')[0][1]!==c.challenge||t('relay').length!==1||t('relay')[0][1]!==this.net.wsUrl||!this.net.member(e.pubkey)||(c.pk&&c.pk!==e.pubkey)){this.send(ws,['OK',e?.id||'',false,'restricted: members only']);return}
+   if(!this.net.validEvent(e)||e.kind!==22242||e.content!==''||Math.abs(e.created_at-now())>60||t('challenge').length!==1||t('challenge')[0][1]!==c.challenge||t('relay').length!==1||t('relay')[0][1]!==this.net.wsUrl||!this.net.actor(e.pubkey)||(c.pk&&c.pk!==e.pubkey)){this.send(ws,['OK',e?.id||'',false,'restricted: members only']);return}
    c.pk=e.pubkey;ws.serializeAttachment(c);this.send(ws,['OK',e.id,true,'']);return;
   }
-  if(!c.pk||!this.net.member(c.pk)){if(type==='REQ')this.send(ws,['CLOSED',id,'auth-required: member authentication']);else if(type==='EVENT')this.send(ws,['OK',id?.id||'',false,'auth-required: member authentication']);else throw fail(401,'Authenticate first');return}
+  if(!c.pk||!this.net.actor(c.pk)){if(type==='REQ')this.send(ws,['CLOSED',id,'auth-required: member authentication']);else if(type==='EVENT')this.send(ws,['OK',id?.id||'',false,'auth-required: member authentication']);else throw fail(401,'Authenticate first');return}
   if(type==='EVENT'){this.rate('post:'+c.pk,90);const result=this.state.storage.transactionSync(()=>this.net.publish(id,c.pk));this.send(ws,['OK',id.id,true,result]);return}
   if(type==='CLOSE'){c.subs=c.subs.filter(x=>x[0]!==id);ws.serializeAttachment(c);return}
   if(type==='REQ'){
@@ -74,7 +74,7 @@ export class SocialNetwork {
  async alarm(){let pending=false;for(const ws of this.state.getWebSockets()){const c=ws.deserializeAttachment();if(!c?.pk){if(!c||now()-c.opened>=30){try{ws.close(1008,'Authentication timeout')}catch{}}else pending=true;}}if(pending)await this.state.storage.setAlarm(Date.now()+31000)}
  webSocketClose(ws,code,reason){try{ws.close(code,reason)}catch{}}
  webSocketError(ws){try{ws.close(1011,'Reconnect')}catch{}}
- broadcast(e){for(const ws of this.state.getWebSockets()){const c=ws.deserializeAttachment();if(!c?.pk||!this.net.member(c.pk))continue;for(const[id,filters]of c.subs)if(filters.some(f=>matchFilter(f,e)))this.send(ws,['EVENT',id,e])}}
+ broadcast(e){for(const ws of this.state.getWebSockets()){const c=ws.deserializeAttachment();if(!c?.pk||!this.net.actor(c.pk))continue;for(const[id,filters]of c.subs)if(filters.some(f=>matchFilter(f,e)))this.send(ws,['EVENT',id,e])}}
  counts(){return Object.fromEntries(['members','events','invites','tombstones','preferences','commands'].map(t=>[t,this.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n]))}
  snapshot(){return {format:1,tables:Object.fromEntries(['members','events','invites','tombstones','preferences','commands'].map(t=>[t,this.db.prepare(`SELECT * FROM ${t}`).all()]))}}
  importSnapshot(data){

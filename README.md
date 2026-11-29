@@ -48,4 +48,8 @@ Updates verify a pinned publisher key and signed bundle digest. Production JS de
 
 Use `scripts/backup-portable.mjs` for a consistent local SQLite backup plus Cloudflare network export. Backup files contain private group content and invitation receipts. Store them privately. `scripts/migrate-network.mjs` imports an exact snapshot into an empty relay, preserving signed event IDs, deletions, replaceable state, membership and invitation receipts. Freeze the old writer before final migration; run the rehearsal first. Per-person preferences export separately.
 
-Native signing, background agent curation, owner-attested agent identities, arbitrary remote signing, and multi-relay/E2EE are deliberately later phases.
+Native signing, arbitrary remote signing, and multi-relay/E2EE are deliberately later phases.
+
+## Channels (Wizard Signal)
+
+A member can link their Wizard Signal agent (an owner-attested agent key, kind 10090) so it publishes the channels they share and pools what it finds into friends' channels; members subscribe from People → Channels. It stays out of sight until a member links an agent, and Signal offers that only behind its off-by-default `channels` switch. Protocol and relay rules: [docs/CHANNELS.md](docs/CHANNELS.md). Local try-out: `node test/qa-channels-network.mjs` (synthetic members only).

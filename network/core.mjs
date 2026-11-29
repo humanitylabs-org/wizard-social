@@ -1,6 +1,7 @@
 import {verifyEvent,matchFilter} from 'nostr-tools';
 import {sha256} from '@noble/hashes/sha2.js';
 import {bytesToHex} from '@noble/hashes/utils.js';
+import {CHANNEL_KINDS,AGENT_KINDS,PARAM_REPLACEABLE,KIND_AGENT_LINK,checkChannelEvent,agentKeys,dTag} from './channels.mjs';
 export const hash=s=>bytesToHex(sha256(new TextEncoder().encode(s)));
 export const now=()=>Math.floor(Date.now()/1000);
 export const fail=(code,message)=>Object.assign(new Error(message),{code});
@@ -24,6 +25,14 @@ export function createNetwork(db,origin,broadcast=()=>{}){
  if(stored&&stored.value!==mode)throw Error('Privacy mode is immutable for this database. Use a new data directory.');
  db.prepare('INSERT OR IGNORE INTO meta VALUES(?,?)').run('mode',mode);
  const member=pk=>db.prepare('SELECT * FROM members WHERE pubkey=?').get(pk);
+ // Channels (wizard-os#1089): a member may link agent keys (kind 10090) that publish channel events for them.
+ function agentOwner(pk){
+  if(!hex(pk)||member(pk))return null;
+  for(const r of db.prepare('SELECT pubkey,json FROM events WHERE kind=? AND deleted=0 AND instr(json,?)>0').all(KIND_AGENT_LINK,'"'+pk+'"'))
+   if(member(r.pubkey)&&agentKeys(JSON.parse(r.json)).includes(pk))return r.pubkey;
+  return null;
+ }
+ const actor=pk=>member(pk)?{pubkey:pk,owner:pk,agent:false}:(o=>o?{pubkey:pk,owner:o,agent:true}:null)(agentOwner(pk));
  const wsUrl=origin.replace(/^http/,'ws')+'/relay';
  function invite(label='Friend',role='member'){
   const token=randomToken();
@@ -71,8 +80,11 @@ export function createNetwork(db,origin,broadcast=()=>{}){
   return [...output.values()].sort((a,b)=>b.created_at-a.created_at||a.id.localeCompare(b.id));
  }
  function publish(e,pk){
-  if(!member(pk)||e?.pubkey!==pk)throw fail(403,'Only your own member identity can publish.');
-  if(!validEvent(e)||![0,1,3,5,7,10000].includes(e.kind))throw fail(400,'Invalid or unsupported Nostr event.');
+  const who=actor(pk);
+  if(!who||e?.pubkey!==pk)throw fail(403,'Only your own member identity can publish.');
+  if(!validEvent(e)||![0,1,3,5,7,10000,...CHANNEL_KINDS].includes(e.kind))throw fail(400,'Invalid or unsupported Nostr event.');
+  if(who.agent&&!AGENT_KINDS.includes(e.kind))throw fail(403,'A linked agent publishes only channels and finds.');
+  if(CHANNEL_KINDS.includes(e.kind))checkChannelEvent(e,fail,k=>!!member(k));
   if(db.prepare('SELECT 1 FROM events WHERE id=?').get(e.id))return 'duplicate: already stored';
   if(db.prepare('SELECT 1 FROM tombstones WHERE id=? AND pubkey=?').get(e.id,pk))throw fail(400,'blocked: deleted event');
   if(e.kind===0){let p;try{p=JSON.parse(e.content)}catch{throw fail(400,'Invalid profile')};if(!p||typeof p.name!=='string'||!p.name.trim()||p.name.length>60||typeof(p.about??'')!=='string'||(p.about??'').length>500)throw fail(400,'Invalid profile');}
@@ -81,10 +93,16 @@ export function createNetwork(db,origin,broadcast=()=>{}){
   limit('post:'+pk,90);
   db.exec('BEGIN IMMEDIATE');
   try{
-   if([0,3,10000].includes(e.kind)){
+   if([0,3,10000,KIND_AGENT_LINK].includes(e.kind)){
     const old=db.prepare('SELECT id,created_at FROM events WHERE pubkey=? AND kind=? AND deleted=0 ORDER BY created_at DESC,id ASC LIMIT 1').get(pk,e.kind);
     if(old&&(old.created_at>e.created_at||(old.created_at===e.created_at&&old.id<e.id)))throw fail(400,'Newer settings already exist. Retry.');
     db.prepare('UPDATE events SET deleted=1 WHERE pubkey=? AND kind=?').run(pk,e.kind);
+   }
+   if(PARAM_REPLACEABLE.includes(e.kind)){
+    // Replaceable per (author, kind, d tag): the newest definition or subscription wins.
+    const d=dTag(e),same=db.prepare('SELECT id,created_at,json FROM events WHERE pubkey=? AND kind=? AND deleted=0').all(pk,e.kind).filter(r=>dTag(JSON.parse(r.json))===d);
+    if(same.some(old=>old.created_at>e.created_at||(old.created_at===e.created_at&&old.id<e.id)))throw fail(400,'Newer settings already exist. Retry.');
+    for(const old of same)db.prepare('UPDATE events SET deleted=1 WHERE id=?').run(old.id);
    }
    if(e.kind===5)for(const t of e.tags.filter(t=>t[0]==='e'&&hex(t[1]))){db.prepare('INSERT OR IGNORE INTO tombstones VALUES(?,?)').run(t[1],pk);db.prepare('UPDATE events SET deleted=1 WHERE id=? AND pubkey=?').run(t[1],pk)}
    db.prepare('INSERT INTO events VALUES(?,?,?,?,?,0)').run(e.id,e.pubkey,e.kind,e.created_at,JSON.stringify(e));
@@ -115,7 +133,12 @@ export function createNetwork(db,origin,broadcast=()=>{}){
      }catch(e){db.exec('ROLLBACK');throw e}
      return reply(201,{member:member(pk)});
     }
-    const m=member(pk);if(!m)throw fail(403,'This identity has not joined yet. Open an invitation to join.');
+    const who=actor(pk);
+    // Channels (wizard-os#1089): members and their linked agents read and publish over HTTP, for agents without a socket.
+    if(who&&path==='/api/query'&&req.method==='POST')return reply(200,{events:query(body.filters)});
+    if(who&&path==='/api/events'&&req.method==='POST'){const result=publish(body.event,pk);return reply(200,{ok:true,id:body.event.id,message:result})}
+    if(who?.agent&&path==='/api/members'&&req.method==='GET')return reply(200,{members:db.prepare('SELECT pubkey,name,about,joined FROM members ORDER BY joined').all(),agent:{pubkey:pk,owner:who.owner}});
+    const m=member(pk);if(!m)throw fail(403,who?'A linked agent can only read and publish channel events.':'This identity has not joined yet. Open an invitation to join.');
     if(path==='/api/me'&&req.method==='GET')return reply(200,{member:m});
     if(path==='/api/members'&&req.method==='GET')return reply(200,{members:db.prepare('SELECT pubkey,name,about,joined FROM members ORDER BY joined').all()});
     if(path==='/api/preferences'){
@@ -147,5 +170,5 @@ export function createNetwork(db,origin,broadcast=()=>{}){
 
  throw fail(404,'Not found.');
  }
- return {db,member,invite,query,publish,authenticate,validEvent,limit,request,wsUrl};
+ return {db,member,actor,invite,query,publish,authenticate,validEvent,limit,request,wsUrl};
 }
