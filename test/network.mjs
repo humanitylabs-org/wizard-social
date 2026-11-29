@@ -28,5 +28,20 @@ try{
  const snapshot=await (await req('/admin/export',{admin:true})).json();assert.equal(snapshot.tables.events.length,2);assert.equal(snapshot.tables.members.length,2);
  assert.equal((await req('/admin/import',{admin:true,method:'POST',body:snapshot})).status,409);
  if(live&&process.env.QA_STATE_FILE){writeFileSync(process.env.QA_STATE_FILE,JSON.stringify({origin,owner:Array.from(sk),second:Array.from(sk2)}),{mode:0o600});const before=await(await req('/admin/status',{admin:true})).json();await new Promise(r=>setTimeout(r,25000));const after=await(await req('/admin/status',{admin:true})).json();c.ws.send(JSON.stringify(['REQ','after-idle',{kinds:[1],limit:10}]));await c.wait(m=>m[0]==='EOSE'&&m[1]==='after-idle');console.log('Idle attachment recovery:',JSON.stringify({newInstance:before.boot!==after.boot,sockets:after.sockets}));}
+ // Channels (wizard-os#1089): a linked agent key reads and publishes channel events over HTTP and the relay socket.
+ if(!live){
+  const agent=generateSecretKey(),apk=getPublicKey(agent);
+  assert.equal((await req('/api/members',{key:agent})).status,403);
+  const link=sign(sk,10090,[['p',apk,'wizard-signal']]);a.ws.send(JSON.stringify(['EVENT',link]));assert.equal((await a.wait(m=>m[0]==='OK'&&m[1]===link.id))[2],true);
+  r=await req('/api/members',{key:agent});assert.equal(r.status,200);assert.equal((await r.json()).agent.owner,pk);
+  const def=sign(agent,30090,[['d','travel'],['name','Travel footage']],JSON.stringify({name:'Travel footage',visibility:'friends'}));
+  r=await req('/api/events',{key:agent,method:'POST',body:{event:def}});assert.equal(r.status,200,await r.clone().text());
+  const addr='30090:'+apk+':travel',sub=sign(sk2,30091,[['d',addr],['a',addr],['status','on']]);c.ws.send(JSON.stringify(['EVENT',sub]));assert.equal((await c.wait(m=>m[0]==='OK'&&m[1]===sub.id))[2],true);
+  const ag=await socket(agent,portalA);const find=sign(agent,4090,[['a',addr],['i','x:1']],JSON.stringify({item:{id:'x:1'},scores:{match:.9,substance:.8}}));
+  ag.ws.send(JSON.stringify(['EVENT',find]));assert.equal((await ag.wait(m=>m[0]==='OK'&&m[1]===find.id))[2],true);
+  const note=sign(agent,1,[],'agents do not post');ag.ws.send(JSON.stringify(['EVENT',note]));assert.equal((await ag.wait(m=>m[0]==='OK'&&m[1]===note.id))[2],false);
+  r=await req('/api/query',{key:agent,method:'POST',body:{filters:[{kinds:[4090,30091],'#a':[addr]}]}});assert.deepEqual((await r.json()).events.map(e=>e.kind).sort(),[30091,4090]);
+  ag.ws.close();console.log('PASS: channels: linked agent publishes definitions and finds, member subscribes, agent cannot post notes');
+ }
  a.ws.close();c.ws.close();console.log('PASS: '+(live?'LIVE Cloudflare':'local workerd')+' SQLite DO; two origins, NIP42/98 membership, note/reply, reconnect history, denied outsider/origin, exact snapshot');
 }finally{await mf.dispose()}
