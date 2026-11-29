@@ -8,7 +8,7 @@ import {verifyEvent} from 'nostr-tools';
 import {buildPreview,publicUrl,tweetId} from './preview-fetch.mjs';
 import {embedDocument} from './preview-server.mjs';
 const ROOT=fileURLToPath(new URL('.',import.meta.url)),hash=s=>createHash('sha256').update(s).digest('hex'),now=()=>Math.floor(Date.now()/1000),fail=(code,message)=>Object.assign(Error(message),{code});
-const VERSION=existsSync(join(ROOT,'release.json'))?JSON.parse(readFileSync(join(ROOT,'release.json'),'utf8')).version:'0.2.1';
+const VERSION=existsSync(join(ROOT,'release.json'))?JSON.parse(readFileSync(join(ROOT,'release.json'),'utf8')).version:'0.3.0';
 export function createPortal({origin=process.env.PUBLIC_ORIGIN,networkApi=process.env.NETWORK_API,embedOrigin=process.env.EMBED_ORIGIN||'',dataDir=process.env.DATA_DIR||join(ROOT,'data'),port=Number(process.env.PORT||9160),host=process.env.BIND_HOST||'127.0.0.1',fetchPreview=buildPreview}={}){
  for(const v of [origin,networkApi,...(embedOrigin?[embedOrigin]:[])]){const u=new URL(v);if(u.origin!==v||u.username||u.password||!(['https:'].includes(u.protocol)||(u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname))))throw Error('Use HTTPS origins (or localhost for testing)')}
  if(embedOrigin===origin)throw Error('Embed origin must be isolated from key storage');
