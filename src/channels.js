@@ -1,7 +1,7 @@
 // Channels on Wizard Social (humanitylabs-org/wizard-os#1089, build step 3): link your Wizard Signal agent,
 // see the channels your people published, and subscribe so your agent pools finds into them.
-// Nothing here shows until a member has linked an agent (kind 10090). Signal offers that link only while its
-// off-by-default `channels` switch is on, so with the switch off this portal looks and behaves as before.
+// Nothing here shows until a member has linked an agent (kind 10090), so until then this portal looks and behaves
+// as before.
 // Protocol: docs/CHANNELS.md.
 export const KIND={LINK:10090,CHANNEL:30090,SUB:30091,FIND:4090};
 const HEX=/^[a-f0-9]{64}$/;

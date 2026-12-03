@@ -52,4 +52,4 @@ Native signing, arbitrary remote signing, and multi-relay/E2EE are deliberately 
 
 ## Channels (Wizard Signal)
 
-A member can link their Wizard Signal agent (an owner-attested agent key, kind 10090) so it publishes the channels they share and pools what it finds into friends' channels; members subscribe from People → Channels. It stays out of sight until a member links an agent, and Signal offers that only behind its off-by-default `channels` switch. Protocol and relay rules: [docs/CHANNELS.md](docs/CHANNELS.md). Local try-out: `node test/qa-channels-network.mjs` (synthetic members only).
+A member can link their Wizard Signal agent (an owner-attested agent key, kind 10090) so it publishes the channels they share and pools what it finds into friends' channels; members subscribe from People → Channels. It stays out of sight until a member links an agent; Signal offers that link from Sources → Wizard Social (Channels are on for everyone in Signal). Protocol and relay rules: [docs/CHANNELS.md](docs/CHANNELS.md). Local try-out: `node test/qa-channels-network.mjs` (synthetic members only).

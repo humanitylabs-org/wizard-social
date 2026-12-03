@@ -5,8 +5,8 @@ friends subscribe to it from their own portal, and every member's Signal agent p
 credited to whoever found it. Each person's own agent does the curating, so the network still injects no
 recommendations. The network operator can read these events: membership is not end-to-end encryption.
 
-Nothing here is used until a member links a Signal agent, and Signal offers that link only while its
-off-by-default `channels` switch is on (`Switch: wizard-signal:channels`). A portal or relay that never sees these
+Nothing here is used until a member links a Signal agent (Signal offers that link from Sources → Wizard Social;
+its former `channels` switch was removed, so Channels are on for everyone). A portal or relay that never sees these
 kinds behaves exactly as before.
 
 ## Event kinds
