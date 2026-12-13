@@ -14,6 +14,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node -e "import('./portal.mjs')"
       - run: npm run build
+      - name: The portal client built for the Wizard app (web/vendor) is up to date
+        run: git diff --exit-code -- web/vendor
       - run: npm test
       - run: node test/network.mjs
       - run: npm audit --omit=dev
+      - name: Wizard app feed (wizard-social#7), standard library only like a box
+        working-directory: feed
+        run: SOCIAL_TEST_SCRATCH=$RUNNER_TEMP python3 -W ignore -m unittest test_socialfeed
+      - name: A fixture follow's post on the Wizard Social network reaches the feed (real worker in workerd)
+        run: python3 feed/qa_feed_network.py

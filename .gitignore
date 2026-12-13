@@ -3,3 +3,4 @@ dist/
 *.sqlite*
 .env
 artifacts/
+__pycache__/

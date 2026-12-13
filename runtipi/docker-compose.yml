@@ -1,0 +1,40 @@
+services:
+  wizard-social:
+    # runtime.package: source. Stock multi-arch Python; the App Manager mounts this repo at the pinned commit.
+    # Standard library only (feed/httplite.py stands in for requests), so nothing is installed at start.
+    image: ghcr.io/humanitylabs-org/mirror-python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+    working_dir: /app/feed
+    command: [python, server.py]
+    user: 1000:1000
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9197/healthz',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    mem_limit: 256m
+    tmpfs: [/tmp]
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUNBUFFERED: '1'
+      SOCIAL_DATA: /data
+      SOCIAL_BASE: ''
+      SOCIAL_BIND: 0.0.0.0
+      SOCIAL_PORT: '9197'
+      WIZARD_TRUSTED_HOSTS: ${WIZARD_TRUSTED_HOSTS:-}
+      WIZARD_TRUSTED_ORIGINS: ${WIZARD_TRUSTED_ORIGINS:-}
+      SOCIALDATA_API_KEY: ${SOCIALDATA_API_KEY:-}
+      APIFY_TOKEN: ${APIFY_TOKEN:-}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+    volumes:
+      - ${APP_SOURCE_DIR}:/app:ro
+      - ${APP_DATA_DIR}/data:/data
+    x-runtipi:
+      is_main: true
+      internal_port: 9197
+x-runtipi:
+  schema_version: 2
+  overrides: []

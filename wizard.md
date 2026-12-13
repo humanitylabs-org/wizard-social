@@ -1,0 +1,61 @@
+---
+wizard: 0.2
+id: wizard-social
+name: Wizard Social
+type: service
+category: app
+version: 0.4.0
+summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon and Wizard Social in one feed your agent ranks.
+personal_data: reads who you follow and their public posts
+tags: [social]
+license: UNLICENSED
+icon: feed/static/icon-192.png
+source: https://github.com/humanitylabs-org/wizard-social
+runtime:
+  kind: runtipi
+  package: source
+  config: runtipi/config.json
+  compose: runtipi/docker-compose.yml
+api:
+  port: 9197
+  path: /api
+mcp:
+  path: /mcp
+  port: 9197
+  transport: streamable-http
+skill: skill/SKILL.md
+view:
+  path: /
+  port: 9197
+provides: [social-feed]
+system: false
+uses: [wizard-google]
+needs: []
+health: /healthz
+switches:
+  contract: wizard.app-switches/1
+  path: /api/switches
+---
+
+# Wizard Social
+
+Opens on the network switcher (All · YouTube · Instagram · TikTok · X · Reddit · Bluesky · Mastodon · Wizard Social)
+and one feed of the people you follow there, ranked by your agent against your own plain-language rules
+(humanitylabs-org/wizard-social#7; this used to be Wizard Signal's Social tab, wizard-signal#22).
+
+Following holds who you follow per network: a platform's data-download file (Instagram, TikTok, X), pasted handles,
+subreddit names, a Bluesky or Mastodon handle whose follows are read from the public API, or YouTube subscriptions
+through the Google app (it asks the owner's permission there). The box fetches those accounts' public posts itself
+every 2 hours (free public feeds for YouTube, Reddit, Bluesky and Mastodon; SocialData for X; Apify for Instagram and
+TikTok, capped at $0.50 a run), keeps a receipt and the cost of every run, and the agent ranks them with
+`social_rules_get` / `social_rules_set`. Read-only: it never signs in to, posts to or likes anything on those networks.
+The invite-only Wizard Social network is one more network, and its own screens are inside the app (Network: your
+people, invites, your posts and your identity; the owner's key stays in their browser, encrypted). Once the owner is
+signed in there, the app links its own reading key, so the people they follow show in the feed with no separate step.
+
+Keys: the optional install fields, or Following > Keys (saved in the app's data folder, never shown again).
+Everything lives in the app's own data folder (`/data`: `social-feed.sqlite`, `keys.json`, `receipts/`,
+`social-agent.key`). On for everyone: `/api/switches` lists no switches.
+
+Moving a Social tab over from Wizard Signal: `python3 feed/move_from_signal.py --from <Signal data folder>
+--to <this app's data folder> --signal-env <Signal's app.env> --delete-source` (skill/SKILL.md).
