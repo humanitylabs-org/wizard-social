@@ -1024,10 +1024,13 @@ def networks(data_dir, portal=False):
         ok, why = provider(n, portal)
         cnt = counts.get(n, {})
         run = last.get(n) or {}
+        # Due now (an import sets due=0; a run sets the next time when it ends): the feed loop is fetching it, so the page
+        # keeps refreshing until its posts are in.
+        fetching = bool(ok and cnt.get('on_') and due.get(n, 0) <= time.time())
         out.append({'id': n, 'name': NETWORKS[n], 'provider': ok, 'connected': bool(ok and (cnt.get('on_') or n == 'wizard-social')),
                     'not_connected': '' if ok else why, 'accounts': cnt.get('n', 0), 'active': cnt.get('on_') or 0, 'posts': posts.get(n, 0),
                     'last_fetch': run.get('at'), 'error': run.get('error', ''), 'cost_7d_usd': round(cost.get(n) or 0, 4),
-                    'interval_seconds': iv.get(n, DEFAULT_INTERVAL), 'next_fetch': due.get(n),
+                    'interval_seconds': iv.get(n, DEFAULT_INTERVAL), 'next_fetch': due.get(n), 'fetching': fetching,
                     'importable': {'file': n in ('instagram', 'tiktok', 'x', 'youtube'), 'paste': n != 'wizard-social', 'handle': n in ('bluesky', 'mastodon'),
                                    'google': n == 'youtube' and bool(google_link()[0])}})
     return out
@@ -1097,7 +1100,8 @@ def feed(data_dir, network='all', portal=False, limit=200):
         shown = spread(shown, cap)
     return {'network': network, 'networks': list(nets.values()), 'switcher': ['all'] + live if live else [],
             'items': shown[:limit], 'total': len(shown), 'filtered': filtered[:200], 'filtered_total': len(filtered),
-            'waiting': waiting, 'rules': rules_for(rules, network) if network != 'all' else rules.get('all', ''),
+            'waiting': waiting, 'fetching': [n for n, v in nets.items() if v['fetching'] and network in ('all', n)],
+            'rules': rules_for(rules, network) if network != 'all' else rules.get('all', ''),
             'jev': jev_connected(),
             'rules_note': '' if jev_connected() or not any(rules.values()) else 'Your rules need Jev to rank posts: add the Jev (Typesafe) key in Wizard Social’s settings (Following). Until then posts show newest first.'}
 

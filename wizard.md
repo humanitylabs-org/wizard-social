@@ -9,7 +9,7 @@ summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky, 
 personal_data: reads who you follow and their public posts
 tags: [social]
 license: UNLICENSED
-icon: feed/static/icon-192.png
+icon: feed/static/icon.png
 source: https://github.com/humanitylabs-org/wizard-social
 runtime:
   kind: runtipi

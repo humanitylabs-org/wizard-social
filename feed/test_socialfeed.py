@@ -442,6 +442,72 @@ class SocialFeedTests(unittest.TestCase):
             srv.shutdown()
             s.PORT = oldport
 
+    def test_import_wakes_the_feed_loop_and_its_posts_show_in_seconds(self):
+        """wizard-social#10 ask 4: an import starts its fetch at once, not at the loop's next 30-second tick."""
+        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        oldport, s.PORT = s.PORT, srv.server_port
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = f'http://127.0.0.1:{srv.server_port}/wizard-social'
+        h = {'Origin': f'http://127.0.0.1:{srv.server_port}', 'Content-Type': 'application/json'}
+        s.WAKE.clear()
+        try:
+            self.assertEqual(requests.post(u + '/api/social-feed/import', json={'network': 'x', 'text': 'fixture_x_gus'}, headers=h).json()['added'], 1)
+            self.assertTrue(s.WAKE.is_set())
+            s.WAKE.clear()
+            again = requests.post(u + '/api/social-feed/import', json={'network': 'x', 'text': 'fixture_x_gus'}, headers=h).json()
+            self.assertEqual(again['added'], 0)
+            self.assertFalse(s.WAKE.is_set())  # nothing new: no extra paid fetch
+            ticks = []
+            with patch.object(s.socialfeed, 'tick', side_effect=lambda *a: ticks.append(time.time())), \
+                    patch.object(s.network, 'connected', return_value=False):
+                s.WAKE.clear()
+                loop = threading.Thread(target=s.feed_loop, daemon=True)
+                loop.start()
+                time.sleep(0.3)
+                self.assertEqual(len(ticks), 1)
+                s.WAKE.set()  # what an import does
+                time.sleep(0.5)
+                self.assertEqual(len(ticks), 2)  # checked now, not 30 s later
+                s.STOP.set()
+                s.WAKE.set()
+                loop.join(5)
+                s.STOP.clear()
+        finally:
+            srv.shutdown()
+            s.PORT = oldport
+
+    def test_feed_says_a_fetch_is_running_until_the_imported_posts_are_in(self):
+        """wizard-social#10 ask 4: the page keeps refreshing while `fetching` names the network, so new posts show."""
+        sf.import_follows(s.DATA, 'bluesky', handle='me.bsky.social')
+        d = sf.feed(s.DATA, 'all')
+        self.assertEqual((d['fetching'], d['items']), (['bluesky'], []))
+        self.assertTrue({n['id']: n for n in d['networks']}['bluesky']['fetching'])
+        self.assertEqual(sf.feed(s.DATA, 'bluesky')['fetching'], ['bluesky'])
+        self.assertEqual(sf.feed(s.DATA, 'reddit')['fetching'], [])
+        sf.tick(s.DATA, s)
+        d = sf.feed(s.DATA, 'all')
+        self.assertEqual(d['fetching'], [])
+        self.assertTrue(d['items'])
+
+    def test_sigil_icon_everywhere_and_no_letter_placeholder(self):
+        """wizard-social#10 ask 5: the house `social` sigil (hue 322) is the app icon, favicon and manifest icon."""
+        root = Path(s.ROOT).parent
+        md = (root / 'wizard.md').read_text()
+        self.assertIn('icon: feed/static/icon.png', md)
+        static = Path(s.ROOT) / 'static'
+        for name in ('icon.png', 'icon-192.png', 'icon-maskable.png', 'favicon.svg', 'favicon-32.png', 'manifest.webmanifest'):
+            self.assertIn(name, s.STATIC)
+            self.assertTrue((static / name).exists(), name)
+        self.assertEqual((static / 'icon.png').read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+        manifest = json.loads((static / 'manifest.webmanifest').read_text())
+        self.assertEqual({i['src'] for i in manifest['icons']}, {'icon-192.png', 'icon.png', 'icon-maskable.png'})
+        self.assertIn('maskable', [i['purpose'] for i in manifest['icons']])
+        self.assertIn('href="favicon.svg"', (static / 'index.html').read_text())
+        self.assertIn('fill="oklch(0.79 ', (static / 'favicon.svg').read_text())  # the app colour, hue 322 (palette.tone)
+        self.assertIn(' 322)"', (static / 'favicon.svg').read_text())
+        for f in (static / 'index.html', static / 'network.html', root / 'src' / 'icon.svg', root / 'src' / 'app.js'):
+            self.assertNotIn('>w.<', f.read_text(), f)
+
 
 if __name__ == '__main__':
     unittest.main()
