@@ -9,6 +9,10 @@ Served by qa_fake_server.py. Point Wizard Social at it with:
   SOCIAL_SOCIALDATA_SEARCH=http://<host>:<port>/twitter/search + SOCIALDATA_API_KEY=fixture   X
   WIZARD_GRANTS_FILE=<file from --grants>              the Google app's /consumer/v1 (YouTube subscriptions) and
                                                        Messenger's /consumer/v1/own-accounts (X @fixture_me, Instagram)
+                                                       and the Browser app's sign-in handoff (/consumer/v1/handoff,
+                                                       /consumer/v1/read): its fixture viewer at /browser/handoff/ has a
+                                                       "Done, give it back" button; the following page then links the
+                                                       three IG_ACCOUNTS (TikTok: TT_ACCOUNTS, Reddit: 2 subreddits)
 Every account posts a few synthetic posts; one post per X and Instagram account is about crypto, so a rule like
 "no posts about crypto" has something to leave out.
 
@@ -42,6 +46,14 @@ MESSENGER_GRANT = 'fixture-messenger-grant'
 MESSENGER_ACCOUNTS = [{'network': 'twitter', 'username': 'fixture_me'}, {'network': 'instagram', 'username': 'fixture_me_ig'}]
 X_USERS = {'fixture_me': '3000000001'}
 X_FOLLOWING = {'3000000001': ['fixture_x_gus', 'fixture_x_hal', 'fixture_x_ivy']}
+# The Browser app's sign-in handoff (humanitylabs-org/browser, /consumer/v1/handoff and /read) for Instagram/TikTok/Reddit.
+BROWSER_GRANT = 'fixture-browser-grant'
+BROWSER = {'session': None, 'done': False, 'page': None, 'reads': 0}
+RD_SUBS = ['fixturesub_one', 'fixturesub_two']
+VIEWER = ('<!doctype html><meta name="viewport" content="width=device-width"><title>Browser</title><body style="font:16px '
+          'system-ui;margin:16px"><p>Fixture sign-in for <b>%s</b>. In a Wizard this is your signed-in browser; sign in, '
+          'then:</p><button id="d" style="font-size:18px;padding:12px">Done, give it back</button><p id="n"></p><script>'
+          'd.onclick=async()=>{await fetch("done",{method:"POST"});n.textContent="Your agent has the browser back."}</script>')
 
 
 def _now(minutes=0):
@@ -88,6 +100,13 @@ def handle_get(h):
         if h.headers.get('X-Wizard-Grant') != MESSENGER_GRANT:
             return _send(h, 401, {'error': {'code': 'caller_unknown', 'message': 'Send X-Wizard-Grant.'}})
         return _send(h, 200, {'accounts': MESSENGER_ACCOUNTS})
+    if path == '/browser/handoff/':
+        return _send(h, 200, (VIEWER % (BROWSER['page'] or 'nothing')).encode(), 'text/html')
+    if path == '/consumer/v1/handoff':
+        if h.headers.get('X-Wizard-Grant') != BROWSER_GRANT:
+            return _send(h, 401, {'error': 'a Wizard app grant (X-Wizard-Grant) is required'})
+        return _send(h, 200, {'active': bool(BROWSER['session']) and not BROWSER['done'], 'owner_done': BROWSER['done'],
+                              'owner_opened': bool(BROWSER['session']), 'session_id': BROWSER['session']})
     if path == '/twitter/friends/list':  # SocialData: who a user follows (public), by user id
         if not h.headers.get('Authorization', '').startswith('Bearer '):
             return _send(h, 401, {'message': 'missing key'})
@@ -205,6 +224,8 @@ def handle_post(h, body):
     u = urlsplit(h.path)
     if u.path in ('/consumer/v1/call', '/consumer/v1/request'):
         return handle_google(h, u.path, body) or True
+    if u.path in ('/consumer/v1/handoff', '/consumer/v1/read', '/browser/handoff/done'):
+        return handle_browser(h, u.path, body) or True
     m = re.fullmatch(r'/v2/acts/([^/]+)/runs', u.path)
     if not m:
         return False
@@ -217,6 +238,35 @@ def handle_post(h, body):
     rid = f'run{len(DATASETS) + 1}'
     DATASETS[rid] = items
     return _send(h, 201, {'data': {'id': rid, 'status': 'SUCCEEDED', 'defaultDatasetId': rid, 'usageTotalUsd': round(len(items) * 0.0023, 4)}})
+
+
+def handle_browser(h, path, body):
+    """The Browser app: an app starts the owner's sign-in, the owner taps Done in the viewer, the app reads the page."""
+    if path == '/browser/handoff/done':
+        BROWSER['done'] = True
+        return _send(h, 200, {'ok': True, 'owner_done': True})
+    if h.headers.get('X-Wizard-Grant') != BROWSER_GRANT:
+        return _send(h, 401, {'error': 'a Wizard app grant (X-Wizard-Grant) is required'})
+    url = str((body or {}).get('url') or '')
+    if path == '/consumer/v1/handoff':
+        BROWSER.update(session='ho_fixture%d' % (len(CALLS) + 1), done=False, page=url)
+        CALLS.append('handoff ' + url)
+        base = 'http://%s' % h.headers.get('Host', '127.0.0.1')
+        return _send(h, 200, {'url': base + '/browser/handoff/#fixture', 'path': '/handoff/#fixture', 'expires_in_s': 900,
+                              'session_id': BROWSER['session']})
+    site = urlsplit(url).hostname or ''
+    if not BROWSER['page'] or site != urlsplit(BROWSER['page']).hostname:
+        return _send(h, 403, {'error': 'Ask the owner to sign in to %s first.' % site})
+    BROWSER['reads'] += 1
+    CALLS.append('read ' + url)
+    if 'instagram.com' in site:
+        names = ['https://www.instagram.com/%s/' % a for a in IG_ACCOUNTS] + ['https://www.instagram.com/explore/']
+    elif 'tiktok.com' in site:
+        names = ['https://www.tiktok.com/@%s' % a for a in TT_ACCOUNTS]
+    else:
+        names = ['https://www.reddit.com/r/%s/' % a for a in RD_SUBS]
+    return _send(h, 200, {'title': 'Following', 'url': url, 'text': 'Following',
+                          'links': [{'href': n, 'text': n.rstrip('/').rsplit('/', 1)[-1]} for n in names]})
 
 
 def jev_rule_answer(question, text):
@@ -237,6 +287,8 @@ def grants(path, base, messenger=True):
     if messenger:
         doc['outgoing']['messenger'] = MESSENGER_GRANT
         doc['provider_endpoints']['messenger'] = base.rstrip('/')
+        doc['outgoing']['browser'] = BROWSER_GRANT
+        doc['provider_endpoints']['browser'] = base.rstrip('/')
     open(path, 'w').write(json.dumps(doc))
     return path
 

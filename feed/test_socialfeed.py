@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -111,7 +112,41 @@ class SocialFeedTests(unittest.TestCase):
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')}):
             st = {n['id']: n for n in connect.status(s.DATA)['networks']}
             self.assertEqual(st['tiktok']['state'], 'connect')  # no Messenger: nothing found, nothing made up
-            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'tiktok'})['needs'], 'signin')
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'tiktok'})['needs'], 'username')
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['needs'], 'signin')
+
+    def test_signin_in_the_browser_app_then_social_reads_the_page_once(self):
+        import connect
+        connect._MESSENGER.update(at=0.0, value={})
+        base = f'http://127.0.0.1:{self.fake.server_port}'
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
+        qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0)
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'fetch_soon') as soon:
+            connect.set_switch(s.DATA, True)
+            first = self.mcp_tool('social_import_following', {'network': 'instagram'})
+            self.assertEqual((first['needs'], first['handoff_url']), ('signin', base + '/browser/handoff/#fixture'))
+            self.assertEqual(qa_fake_social.BROWSER['page'], 'https://www.instagram.com/fixture_me_ig/following/')
+            # The owner is still signing in: the same sign-in, no new link and nothing read yet
+            wait = self.mcp_tool('social_import_following', {'network': 'instagram'})
+            self.assertTrue(wait['waiting'])
+            self.assertEqual(qa_fake_social.BROWSER['reads'], 0)
+            # The owner taps Done in the viewer; the sheet's next ask reads the page once and imports it
+            urllib.request.urlopen(urllib.request.Request(base + '/browser/handoff/done', data=b'{}', method='POST'))
+            done = connect.signin_finish(s.DATA, 'instagram')
+            self.assertEqual((done['added'], done['total']), (3, 3))  # /explore/ and the owner themself are not accounts
+            self.assertEqual(sorted(a['account'] for a in sf.accounts(s.DATA, 'instagram')), qa_fake_social.IG_ACCOUNTS)
+            self.assertIsNone(connect.signin_finish(s.DATA, 'instagram'))  # read once, then nothing is waiting
+            # A second run (a new sign-in, Done, read) adds no duplicates
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'instagram'})['needs'], 'signin')
+            qa_fake_social.BROWSER['done'] = True
+            again = self.mcp_tool('social_import_following', {'network': 'instagram'})
+            self.assertEqual((again['added'], again['total']), (0, 3))
+            self.assertEqual(qa_fake_social.BROWSER['reads'], 2)
+            # Reddit needs no username: the subscriptions page, two subreddits
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['needs'], 'signin')
+            qa_fake_social.BROWSER['done'] = True
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['added'], 2)
+            soon.assert_called_with('reddit')
 
     def test_youtube_subscriptions_come_through_the_google_app(self):
         no_google = patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')})

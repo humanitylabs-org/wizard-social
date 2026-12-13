@@ -206,16 +206,20 @@ CONNECT_TOOLS = [
     {'name': 'social_import_following', 'description': 'Import who the owner follows on one network by its best path: YouTube through the '
                                                        'Google app, X through SocialData by username, Bluesky and Mastodon from the public API. '
                                                        'Leave username out when social_connect_status found it. Instagram, TikTok and Reddit show '
-                                                       'a following list only to the signed-in owner: read that page once (read-only, never like, '
-                                                       'follow or post) and pass the handles or subreddit names as accounts. A second import adds '
-                                                       'no duplicates. An answer with needs: allow/signin/username/key says what is missing.',
+                                                       'a following list only to the signed-in owner: the first call answers needs: signin with '
+                                                       'handoff_url (the Browser app\'s signed-in browser); send it to the owner once, and after '
+                                                       'they tap Done call this again: Wizard Social reads that page once itself (read-only, never '
+                                                       'like, follow or post). Without a Browser app, read the page yourself and pass the handles '
+                                                       'or subreddit names as accounts. A second import adds no duplicates. An answer with needs: '
+                                                       'allow/signin/username/key says what is missing.',
      'inputSchema': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': list(connect.NETWORKS)},
                                                       'username': {'type': 'string', 'maxLength': 120},
                                                       'accounts': {'type': 'array', 'items': {'type': 'string', 'maxLength': 120}, 'maxItems': 2000}},
                      'required': ['network']}},
     {'name': 'social_signin_link', 'description': "Where the owner signs in to Instagram, TikTok or Reddit so their following list can be read once: "
-                                                  "the Browser app's handoff link when this Wizard has one, plus the page to read afterwards. Send the "
-                                                  'owner at most one link per network.',
+                                                  "the Browser app's handoff link (handoff_url) when this Wizard has one, plus the page read afterwards. "
+                                                  'Send the owner at most one link per network; after their Done, social_import_following '
+                                                  'with that network imports it.',
      'inputSchema': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': sorted(connect.SIGNIN)}}, 'required': ['network']}},
 ]
 
@@ -298,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Robots-Tag', 'noindex, nofollow')
         self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; "
-                         "media-src 'self' https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://www.tiktok.com; "
+                         "media-src 'self' https:; frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com https://www.tiktok.com; "
                          "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
@@ -459,13 +463,20 @@ class Handler(BaseHTTPRequestHandler):
                     fetch_soon('wizard-social')
                 return self.send(200, st)
             me, net = sys.modules[__name__], data.get('network', '')
-            if path in ('/api/connect/import', '/api/connect/signin'):
+            if path in ('/api/connect/import', '/api/connect/signin', '/api/connect/finish'):
                 if not connect.switch_on(DATA):
                     return self.send(404, {'error': 'Not found'})
                 if set(data) - {'network', 'username', 'accounts'}:
                     raise ValueError('Unknown field')
                 if path == '/api/connect/signin':
                     return self.send(200, connect.signin_link(DATA, net))
+                if path == '/api/connect/finish':  # the sign-in sheet asks until the owner's Done, then it imports
+                    if net not in connect.SIGNIN:
+                        raise ValueError('Unknown network')
+                    out = connect.signin_finish(DATA, net) or {'network': net, 'waiting': False, 'gone': True}
+                    if out.get('added'):
+                        fetch_soon(net)
+                    return self.send(200, out)
                 return self.send(200, connect_import(net, data.get('username'), data.get('accounts')))
             if path == '/api/social-feed/view':
                 return self.send(200, {'network': remember_view(net)})

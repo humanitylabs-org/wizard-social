@@ -111,3 +111,4 @@ body.social-viewer-open { overflow: hidden; }
 .social-connect-more > summary { cursor: pointer; min-height: var(--wz-target, 44px); display: flex; align-items: center; color: var(--ink-2); }
 .social-connect-sheet .social-import { display: flex; gap: var(--wz-space-2); }
 .social-connect-sheet .social-import .wz-field { flex: 1; min-width: 0; }
+.social-signin-frame { display: block; width: 100%; height: min(70vh, 640px); border: 0; border-radius: var(--wz-radius, 12px); background: var(--paper-2, transparent); }

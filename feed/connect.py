@@ -137,7 +137,7 @@ def status(data_dir, known=None):
         if not r['provider']:
             note = r['not_connected']
         elif p == 'signin':
-            note = 'Sign in once; your agent reads who you follow from that page, read-only.'
+            note = 'Sign in once in your Wizard\'s browser; Wizard Social reads who you follow there, read-only.'
         elif n == 'youtube' and not google:
             note = 'Connect your Google account in the Google app first.'
         out.append({'id': n, 'name': r['name'], 'state': state, 'label': label, 'accounts': r['accounts'], 'posts': r['posts'],
@@ -192,31 +192,97 @@ def x_following(username, receipt=None):
 
 
 # ----- one import per network: the best path, never asking for a handle the box knows -----
-def signin_link(data_dir, network, known=None):
-    """Where the owner signs in so the agent can read their following list once. The Browser app's owner handoff
-    (its private Chrome) is used when this Wizard has one; until then the owner signs in on the page itself."""
+BROWSER_APP = 'browser'
+HANDOFF_PATH, READ_PATH = '/consumer/v1/handoff', '/consumer/v1/read'
+FOLLOW_LINK = {  # who the owner follows, as links on their own signed-in page
+    'instagram': re.compile(r'^https?://(?:www\.)?instagram\.com/([A-Za-z0-9._]{1,30})/?$'),
+    'tiktok': re.compile(r'^https?://(?:www\.)?tiktok\.com/@([A-Za-z0-9._]{2,24})/?$'),
+    'reddit': re.compile(r'^https?://(?:www\.|old\.|new\.)?reddit\.com/r/([A-Za-z0-9_]{2,21})/?$'),
+}
+NOT_ACCOUNTS = {'accounts', 'explore', 'reels', 'reel', 'direct', 'p', 'stories', 'about', 'legal', 'developer', 'web',
+                'emails', 'challenge', 'privacy', 'terms', 'directory', 'session', 'login', 'popular', 'all'}
+
+
+def _browser(method, path, body=None):
+    end, grant = sf.app_link(BROWSER_APP)
+    if not end:
+        return None
+    try:
+        r = requests.request(method, end + path, json=body, headers={'X-Wizard-Grant': grant, 'Accept': 'application/json'},
+                             timeout=120 if path == READ_PATH else 15)
+        d = r.json()
+    except (requests.RequestException, ValueError):
+        raise ValueError('The Browser app is not reachable right now. Try again in a minute.') from None
+    if r.status_code != 200:
+        raise ValueError(str((d or {}).get('error') or 'The Browser app said no.')[:200] if isinstance(d, dict) else 'The Browser app said no.')
+    return d if isinstance(d, dict) else {}
+
+
+def _page(network, handle):
+    login, following = SIGNIN[network]
+    return following.format(u=quote(handle)) if handle and '{u}' in following else (following if '{u}' not in following else login)
+
+
+def follows_on_page(network, links, own=None):
+    """The accounts (or subreddits) a signed-in following page links to, in order, without the owner and site pages."""
+    out = []
+    for link in links or []:
+        m = FOLLOW_LINK[network].match(str((link or {}).get('href') or '') if isinstance(link, dict) else '')
+        name = m[1].lower() if m else None
+        if name and name not in NOT_ACCOUNTS and name != (own or '').lower() and name not in out:
+            out.append(name)
+    return out[:sf.MAX_ACCOUNTS]
+
+
+def signin_link(data_dir, network, known=None, handle=None):
+    """Opens the owner's sign-in in the Browser app's signed-in browser (its owner handoff) on the network's following
+    page (its sign-in page first when the owner is signed out). Without a Browser app, the owner signs in on the page
+    itself and their agent reads it."""
     if network not in SIGNIN:
         raise ValueError(f'{sf.NETWORKS.get(network, network)} needs no sign-in: import it with its username.')
-    handle = found(data_dir, known).get(network, (None, None))[0]
-    login, following = SIGNIN[network]
-    page = following.format(u=quote(handle)) if handle and '{u}' in following else (following if '{u}' not in following else login)
-    end, grant = sf.app_link('browser')
+    handle = handle or found(data_dir, known).get(network, (None, None))[0]
+    login, page = SIGNIN[network][0], _page(network, handle)
     handoff = None
-    if end:
-        try:
-            r = requests.post(end + '/consumer/v1/handoff', json={'url': page, 'reason': f'Sign in to {sf.NETWORKS[network]} for Wizard Social'},
-                              headers={'X-Wizard-Grant': grant, 'Accept': 'application/json'}, timeout=15)
-            d = r.json() if r.status_code in (200, 201) else {}
-            handoff = d.get('url') if isinstance(d.get('url'), str) and d['url'].startswith(('https://', 'http://', '/')) else None
-        except (requests.RequestException, ValueError):
-            handoff = None
+    try:
+        d = _browser('POST', HANDOFF_PATH, {'url': page, 'reason': f'Sign in to {sf.NETWORKS[network]} for Wizard Social'})
+    except ValueError:
+        d = None
+    if d and isinstance(d.get('url'), str) and d['url'].startswith(('https://', 'http://', '/')):
+        handoff = d['url']
+        with sf.db(data_dir) as c:
+            sf.put(c, 'signin', {'network': network, 'handle': handle, 'page': page, 'at': time.time()})
     return {'network': network, 'handoff_url': handoff, 'page': page, 'login': login, 'handle': handle,
             'read_only': True,
-            'next': ('Open the handoff link, sign in yourself, then read the following page once (read-only) and call '
-                     'social_import_following with the accounts you read.' if handoff else
-                     'This Wizard has no Browser sign-in handoff yet. Read the page with your own browser tools if they are '
+            'next': ('Send the owner handoff_url (their Wizard shows its signed-in browser), wait until they tap Done, then '
+                     'call social_import_following again with this network: Wizard Social reads the page once itself.'
+                     if handoff else
+                     'This Wizard has no Browser sign-in handoff. Read the page with your own browser tools if they are '
                      'signed in, then call social_import_following with the accounts; otherwise the owner uploads their data '
                      'download under More ways and settings.')}
+
+
+def signin_finish(data_dir, network):
+    """After the owner's Done in the signed-in browser: read their following page once (read-only) and import it.
+    None when no sign-in for this network is waiting; {'waiting': True} while the owner is still signing in."""
+    with sf.db(data_dir) as c:
+        pending = sf.get(c, 'signin', {})
+    if pending.get('network') != network or time.time() - float(pending.get('at') or 0) > 3600:
+        return None
+    st = _browser('GET', HANDOFF_PATH)
+    if st is None:
+        return None
+    if not st.get('owner_done'):
+        return {'network': network, 'waiting': True, 'opened': bool(st.get('owner_opened')), 'active': bool(st.get('active'))}
+    d = _browser('POST', READ_PATH, {'url': pending['page'], 'scrolls': 20})
+    names = follows_on_page(network, d.get('links'), pending.get('handle'))
+    with sf.db(data_dir) as c:
+        sf.put(c, 'signin', {})
+    if not names:
+        raise ValueError(f'Your {sf.NETWORKS[network]} page showed no one you follow. Tap {sf.NETWORKS[network]} to sign in again.')
+    out = sf.import_follows(data_dir, network, text='\n'.join(names))
+    if pending.get('handle'):
+        remember(data_dir, network, pending['handle'], 'import')
+    return dict(out, via=f'your signed-in {sf.NETWORKS[network]} page')
 
 
 def import_following(data_dir, network, username=None, accounts=None, known=None, receipt=None):
@@ -244,7 +310,16 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
     if typed and not handle:
         raise ValueError(f'That is not a {sf.NETWORKS[network]} username.')
     if network in SIGNIN:
-        return dict(signin_link(data_dir, network, known), needs='signin',
+        done = None if typed else signin_finish(data_dir, network)
+        if done and not done.get('waiting'):
+            return done
+        if done:  # the owner is still signing in: keep the same link, no new one
+            return dict(done, needs='signin', message=f'Waiting for you to sign in to {sf.NETWORKS[network]} and tap Done.')
+        if network != 'reddit' and not handle:  # their following page lives under their username
+            return {'network': network, 'needs': 'username', 'message': f'Your {sf.NETWORKS[network]} username, once.'}
+        if typed:
+            remember(data_dir, network, handle, 'owner')
+        return dict(signin_link(data_dir, network, known, handle), needs='signin',
                     message=f'{sf.NETWORKS[network]} shows who you follow only when you are signed in.')
     if not handle:
         return {'network': network, 'needs': 'username', 'message': f'Your {sf.NETWORKS[network]} username, once.'}

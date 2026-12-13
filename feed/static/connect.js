@@ -7,7 +7,7 @@
 // Uses app.js globals at call time: api, toast, esc, safe, icon, SocialUI.
 window.ConnectUI=(()=>{
   let on=false,st=null,host=null,sheet=null,poll=null,pollUntil=0,busy=new Set(),opts={};
-  const NOTE={google:'Through your Google account',socialdata:'By your username, no sign-in',public:'From the public follows list',signin:'You sign in, your agent reads it once',paste:'Paste channel links'};
+  const NOTE={google:'Through your Google account',socialdata:'By your username, no sign-in',public:'From the public follows list',signin:'You sign in, Wizard Social reads it once',paste:'Paste channel links'};
   async function load(){try{st=await api('connect');on=!!st.switch}catch{st=null;on=false}return on}
   function tile(n){const state=n.state==='connected'?'ok':n.state==='found'?'warn':'off',wait=busy.has(n.id);
     return `<button class="social-connect-tile" data-connect="tap" data-id="${esc(n.id)}" aria-busy="${wait}"><span class="social-connect-copy"><strong>${esc(n.name)}</strong><span class="social-connect-label">${esc(wait?'Importing…':n.label)}${n.state==='connected'&&n.posts?` · ${n.posts} post${n.posts===1?'':'s'}`:''}</span><small>${esc(n.error||n.note||NOTE[n.path]||'')}</small></span><span class="wz-pill ${state}">${n.state==='connected'?'on':n.state==='found'?'found':'off'}</span></button>`}
@@ -48,9 +48,18 @@ window.ConnectUI=(()=>{
     if(r.needs==='key'){toast(r.message);opts.more=true;return paint()}
     if(r.needs==='google')return openSheet('Connect Google first',`<p class="social-note">${esc(r.message)} Then tap YouTube again.</p>`,r.network);
     if(r.needs==='allow')return allow(r);
-    if(r.needs==='signin'){const link=safe(r.handoff_url),page=safe(r.page);
-      return openSheet(`Sign in to ${n}`,`<p class="social-note">${n} shows who you follow only to you. ${link?'Sign in yourself in your Wizard’s private browser; your agent then reads your following page once.':'Sign in on '+esc(n)+' yourself; your agent then reads your following page once.'} Read-only: no likes, follows or posts.</p>${r.handle?`<p class="social-note">Found you as ${esc(r.network==='reddit'?r.handle:'@'+r.handle)}.</p>`:''}<div class="wz-actions">${link?`<a class="wz-button" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Sign in</a>`:page?`<a class="wz-button quiet" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)}</a>`:''}<button class="wz-button${link?' quiet':''}" data-connect="read">Ask your agent to read it</button></div>`,r.network)}
+    if(r.needs==='signin')return signin(r);
     toast(r.message||'Could not import')}
+  // Instagram, TikTok, Reddit: the Browser app's signed-in browser inside this sheet (its owner handoff). The owner
+  // signs in and taps Done there; this sheet then sees the Done and Wizard Social reads the page once and imports it.
+  function signin(r){const n=name(r.network),link=safe(r.handoff_url),page=safe(r.page);
+    if(!link)return openSheet(`Sign in to ${n}`,`<p class="social-note">${esc(n)} shows who you follow only to you. Sign in on ${esc(n)} yourself; your agent then reads your following page once. Read-only: no likes, follows or posts.</p><div class="wz-actions">${page?`<a class="wz-button quiet" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)}</a>`:''}<button class="wz-button" data-connect="read">Ask your agent to read it</button></div>`,r.network);
+    if(r.waiting&&sheet)return;
+    openSheet(`Sign in to ${n}`,`<p class="social-note">${r.handle?`Found you as ${esc(r.network==='reddit'?r.handle:'@'+r.handle)}. `:''}Sign in below, then tap <strong>Done, give it back</strong>. Wizard Social reads who you follow once. Read-only: no likes, follows or posts.</p>${new URL(link).origin===location.origin?`<iframe class="social-signin-frame" src="${esc(link)}" title="${esc(n)} sign-in in your Wizard's browser" allow="clipboard-read; clipboard-write"></iframe><p class="social-note"><a href="${esc(link)}" target="_blank" rel="noopener">Open full screen</a></p>`:`<div class="wz-actions"><a class="wz-button" href="${esc(link)}" target="_blank" rel="noopener">Sign in</a></div>`}`,r.network);
+    clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>300){clearInterval(openSheet.t);return}
+      try{const x=await api('connect/finish',{network:r.network},{timeout:120000});if(x.waiting)return;clearInterval(openSheet.t);closeSheet();
+        if(x.gone)return toast(`The ${n} sign-in ended. Tap ${n} to start again.`);toast(added(x));await load();paint();watch()}
+      catch(e){clearInterval(openSheet.t);closeSheet();toast(e.message)}},3000)}
   // YouTube's permission: Wizard's own Allow sheet over this app (WizardApp.access.allow, still inside the tile's tap);
   // the import then runs at once. An older Wizard has no such sheet: the owner allows it in the Google app and the
   // import comes in by itself while this sheet is open.

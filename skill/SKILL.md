@@ -29,11 +29,15 @@ and never ask for a data-download file before trying it:
    Bluesky and Mastodon through their public API. A second import adds no duplicates. The answer may say what is
    missing: `needs: allow` (the owner allows Wizard Social once in the Google app), `needs: google` (connect Google in
    the Google app), `needs: username`, `needs: key` (a SocialData key under More ways and settings), `needs: signin`.
-3. Instagram, TikTok and Reddit show a following list only to the signed-in owner. `social_signin_link {network}`
-   gives the Browser handoff link when this Wizard has one, and the `page` to read. Send the owner at most one link per
-   network. Once they are signed in, read that page once, read-only (never like, follow, post or message), then call
-   `social_import_following {network, accounts: [handles or subreddit names you read]}`. Without a handoff and without
-   a signed-in browser of your own, say so and point the owner to the data download under More ways and settings.
+3. Instagram, TikTok and Reddit show a following list only to the signed-in owner. `social_import_following
+   {network}` answers `needs: signin` with `handoff_url`: the Browser app's signed-in browser, opened on that network's
+   following page (its sign-in first). Send the owner that link once per network (it lasts 15 minutes); they sign in
+   themselves and tap **Done, give it back**. Then call `social_import_following {network}` again: Wizard Social reads
+   that page once itself, read-only (never like, follow, post or message), and answers with what it imported
+   (`waiting: true` means the owner has not tapped Done yet; ask again later, not in a loop). Instagram and TikTok need
+   the owner's username once when status had none. Without `handoff_url` (no Browser app), read the `page` with your
+   own signed-in browser if you have one and pass `accounts: [handles or subreddit names you read]`; otherwise say so
+   and point the owner to the data download under More ways and settings.
 
 End with one short report: what was imported per network (the tool answers say how many), and what still needs the
 owner. The first posts arrive within a minute; the box fetches right after an import.
