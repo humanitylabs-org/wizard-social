@@ -57,6 +57,7 @@ SUBREDDIT = re.compile(r'^[A-Za-z0-9_]{2,21}$')
 CHANNEL_ID = re.compile(r'^UC[A-Za-z0-9_-]{22}$')
 UA = {'User-Agent': 'Wizard-Social/1.0 (read-only social feed; +https://github.com/humanitylabs-org/wizard-social)'}
 LOCK = threading.Lock()
+CHECKING = set()  # networks a fetch is running for right now (Check now included), so the page shows it is busy
 RANKING = threading.Lock()
 
 
@@ -204,6 +205,36 @@ def _ok(r, what, allow404=False):
     return r.content
 
 
+def _reddit_json(site, turn, receipt):
+    """Posts from Reddit's public JSON listing, or None when it can't be read (then the RSS feed is asked)."""
+    url = site + '/new.json'
+    try:
+        r = _get(url, {'limit': '100', 'raw_json': '1'})
+        d = r.json() if r.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
+    receipt('reddit-json-' + str(turn), {'url': url, 'http_status': r.status_code})
+    if not isinstance(d, dict) or not isinstance((d.get('data') or {}).get('children'), list):
+        return None
+    posts = []
+    for row in d['data']['children']:
+        p = row.get('data') if isinstance(row, dict) else None
+        if not isinstance(p, dict) or not re.fullmatch(r'[a-z0-9]+', str(p.get('id') or '')) or not p.get('subreddit'):
+            continue
+        sub = str(p['subreddit'])
+        imgs = [html.unescape(i['source']['url']) for i in ((p.get('preview') or {}).get('images') or [])
+                if isinstance(i, dict) and str((i.get('source') or {}).get('url') or '').startswith('https://')]
+        thumb = imgs[0] if imgs else (p['thumbnail'] if str(p.get('thumbnail') or '').startswith('https://') else '')
+        link = str(p.get('url_overridden_by_dest') or '')
+        posts.append({'id': 'reddit:' + p['id'], 'network': 'reddit', 'account': sub.lower(), 'author': 'r/' + sub,
+                      'author_name': 'u/' + str(p.get('author') or 'deleted'), 'title': str(p.get('title') or ''),
+                      'text': str(p.get('selftext') or '')[:4000], 'url': 'https://www.reddit.com' + str(p.get('permalink') or f'/r/{sub}/comments/{p["id"]}/'),
+                      'published_at': iso(int(float(p.get('created_utc') or 0))),
+                      'kind': 'post', 'thumbnail': thumb, 'score': p.get('score'), 'comments': p.get('num_comments'),
+                      'link': link if link.startswith('https://') and '/comments/' not in link else ''})
+    return posts
+
+
 def fetch_reddit(follows, since, receipt, state):
     """One request per run: up to REDDIT_BATCH subreddits joined with `+`; the next batch waits a minute."""
     names = sorted(f['account'] for f in follows)
@@ -214,7 +245,12 @@ def fetch_reddit(follows, since, receipt, state):
     state['again_in'] = REDDIT_GAP if len(batches) > 1 and turn + 1 < len(batches) else None
     if not batch:
         return [], [], 0.0
-    url = base('SOCIAL_REDDIT_BASE', 'https://www.reddit.com') + '/r/' + '+'.join(batch) + '/new/.rss'
+    site = base('SOCIAL_REDDIT_BASE', 'https://www.reddit.com') + '/r/' + '+'.join(batch)
+    # The JSON listing carries score, comment count and self text (wizard-social#18); the RSS feed is the fallback.
+    posts = _reddit_json(site, turn, receipt)
+    if posts is not None:
+        return posts, [], 0.0
+    url = site + '/new/.rss'
     r = _get(url, {'limit': '100'})
     receipt('reddit-' + str(turn), {'url': url, 'http_status': r.status_code})
     if r.status_code == 429:
@@ -324,6 +360,7 @@ def fetch_x(follows, since, receipt):
         handles += resolved
         errors += more
     start = int(since.timestamp())
+    seen = {}
     for group in xpool.batches(handles, X_BATCH):
         try:
             rows, facts = xpool.search(xpool.follow_query(group), start, int(time.time()), 2, receipt, key=key, label='social-x')
@@ -332,19 +369,11 @@ def fetch_x(follows, since, receipt):
             continue
         cost += facts.get('estimated_usd', 0) or 0
         for raw in rows:
-            if raw.get('retweeted_status'):
-                continue
-            item = xpool.normalize(raw, 'social')
-            if not item:
-                continue
-            media = []
-            if item.get('video_url'):
-                media.append({'type': 'video', 'url': item['video_url'], 'thumb': item.get('thumbnail', '')})
-            elif item.get('thumbnail'):
-                media.append({'type': 'image', 'url': item['thumbnail'], 'thumb': item['thumbnail']})
-            posts.append({'id': item['id'], 'network': 'x', 'account': item['author'], 'author': item['author_handle'],
-                          'author_name': item['author_name'], 'avatar': item.get('avatar', ''), 'text': item['text'],
-                          'url': item['url'], 'published_at': item['published_at'], 'media': media, 'kind': 'post'})
+            post = xpool.feed_post(raw)
+            # A post that is also reposted by a follow shows once: as their own post when its author is followed.
+            if post and (post['id'] not in seen or 'reposted_by' in seen[post['id']]):
+                seen[post['id']] = post
+    posts = list(seen.values())
     return posts, errors, round(cost, 5)
 
 
@@ -433,7 +462,7 @@ def fetch_instagram(follows, since, receipt, state):
         media = [{'type': 'video', 'url': p['videoUrl'], 'thumb': p.get('displayUrl', '')}] if p.get('videoUrl') else \
             [{'type': 'image', 'url': u, 'thumb': u} for u in (p.get('images') or [p.get('displayUrl')]) if u]
         posts.append({'id': 'instagram:' + code, 'network': 'instagram', 'account': owner, 'author': owner,
-                      'author_name': p.get('ownerFullName') or owner, 'text': str(p.get('caption') or '')[:2000],
+                      'author_name': p.get('ownerFullName') or owner, 'avatar': p.get('ownerProfilePicUrl') or '', 'text': str(p.get('caption') or '')[:2000],
                       'url': p.get('url') or f"https://www.instagram.com/{'reel' if reel else 'p'}/{code}/",
                       'published_at': iso(p.get('timestamp')), 'media': media, 'vertical': reel, 'kind': 'reel' if reel else 'photo',
                       'thumbnail': p.get('displayUrl', '')})
@@ -924,6 +953,14 @@ def rank_soon(data_dir, server):
 
 # ----- fetch -----
 def fetch_network(data_dir, network, server, portal=False):
+    CHECKING.add(network)
+    try:
+        return _fetch_network(data_dir, network, server, portal)
+    finally:
+        CHECKING.discard(network)
+
+
+def _fetch_network(data_dir, network, server, portal=False):
     ok, _why = provider(network, portal)
     with db(data_dir) as c:
         follows = [dict(r, _data_dir=str(data_dir)) for r in c.execute('SELECT * FROM follows WHERE network=? AND enabled=1', (network,))]
@@ -1004,10 +1041,22 @@ def tick(data_dir, server, portal=False):
     return out
 
 
-def fetch_now(data_dir, server, network=None, portal=False):
+def checking(data_dir, network=None, portal=False):
+    """Mark the networks a Check now is about to fetch, before its thread starts, so the very next page load already
+    shows them as being checked (the refresh button stays busy until each is done)."""
     with db(data_dir) as c:
         nets = [r[0] for r in c.execute('SELECT DISTINCT network FROM follows WHERE enabled=1')]
-    out = [fetch_network(data_dir, n, server, portal) for n in nets if (network in (None, 'all', n)) and provider(n, portal)[0]]
+    nets = [n for n in nets if (network in (None, 'all', n)) and provider(n, portal)[0]]
+    CHECKING.update(nets)
+    return nets
+
+
+def fetch_now(data_dir, server, network=None, portal=False):
+    nets = checking(data_dir, network, portal)
+    try:
+        out = [fetch_network(data_dir, n, server, portal) for n in nets]
+    finally:
+        CHECKING.difference_update(nets)
     rank_pending(data_dir, server)
     return [x for x in out if x]
 
@@ -1031,7 +1080,7 @@ def networks(data_dir, portal=False):
         run = last.get(n) or {}
         # Due now (an import sets due=0; a run sets the next time when it ends): the feed loop is fetching it, so the page
         # keeps refreshing until its posts are in.
-        fetching = bool(ok and cnt.get('on_') and due.get(n, 0) <= time.time())
+        fetching = bool(ok and cnt.get('on_') and (due.get(n, 0) <= time.time() or n in CHECKING))
         out.append({'id': n, 'name': NETWORKS[n], 'provider': ok, 'connected': bool(ok and (cnt.get('on_') or n == 'wizard-social')),
                     'not_connected': '' if ok else why, 'accounts': cnt.get('n', 0), 'active': cnt.get('on_') or 0, 'posts': posts.get(n, 0),
                     'last_fetch': run.get('at'), 'error': run.get('error', ''), 'cost_7d_usd': round(cost.get(n) or 0, 4),

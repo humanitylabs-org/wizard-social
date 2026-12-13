@@ -152,6 +152,7 @@ def fetch_soon(network_id=None):
     portal = wizard_social()
     if portal:
         socialfeed.wizard_social_follows(DATA, me)
+    socialfeed.checking(DATA, network_id, portal)  # shows as busy from this answer on, not only once the thread runs
     threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, network_id, portal), name='social-fetch', daemon=True).start()
 
 

@@ -2,6 +2,8 @@
 providers only. Run: SOCIAL_TEST_SCRATCH=$TMPDIR python3 -m unittest test_socialfeed (from feed/)."""
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -235,6 +237,85 @@ class SocialFeedTests(unittest.TestCase):
             self.assertIn('x', d['switcher'])
             self.assertFalse(any(p['network'] in ('instagram', 'tiktok') for p in d['items']))
 
+    def test_x_posts_carry_what_the_card_needs(self):
+        """wizard-social#18: an X post reads complete in the feed: author photo, every photo, the quoted post, the reply
+        target, and a native repost as the original post (its author, photo and text) with who reposted it."""
+        import xpool
+        sf.import_follows(s.DATA, 'x', text='fixture_x_one')
+        sf.tick(s.DATA, s)
+        with patch.dict(os.environ, {'TYPESAFE_API_KEY': ''}):
+            items = {p['id']: p for p in sf.feed(s.DATA, 'x')['items']}
+        self.assertEqual(len(items), 6)
+        rt = items['x:100000000000000008']
+        self.assertEqual((rt['author'], rt['author_name'], rt['account']), ('fixture_original', 'Original Author', 'fixture_x_one'))
+        self.assertEqual(rt['reposted_by']['author'], 'fixture_x_one')
+        self.assertIn('A good map is worth', rt['text'])
+        self.assertTrue(rt['avatar'].startswith('https://'))
+        self.assertEqual(xpool._avatar({'profile_image_url_https': 'https://pbs.twimg.com/p/a_normal.jpg'}),
+                         'https://pbs.twimg.com/p/a_bigger.jpg')  # the larger X photo, not the 48 px one
+        self.assertEqual(len(rt['media']), 1)
+        quote = next(p for p in items.values() if p.get('quoted'))
+        self.assertEqual((quote['quoted']['author'], quote['quoted']['author_name']), ('fixture_quoted', 'Quoted Person'))
+        self.assertTrue(quote['quoted']['avatar'] and quote['quoted']['media'] and quote['quoted']['text'])
+        self.assertEqual(sorted(p['reply_to']['author'] for p in items.values() if p.get('reply_to')), ['fixture_friend', 'fixture_x_one'])
+        self.assertEqual(max(len(p['media']) for p in items.values()), 3)
+        self.assertTrue(all(p['avatar'] for p in items.values()))
+
+    @unittest.skipUnless(shutil.which('node'), 'node renders the cards')
+    def test_cards_show_avatar_badge_repost_quote_reply_and_thread(self):
+        """wizard-social#18: every card has the photo (or initials) with its network's badge, said in words too; a repost,
+        a quote and a reply read inline; a long post clamps with Read more; a follow's own thread folds under one card."""
+        sf.import_follows(s.DATA, 'x', text='fixture_x_one')
+        sf.import_follows(s.DATA, 'reddit', text='python')
+        sf.tick(s.DATA, s)
+        with patch.dict(os.environ, {'TYPESAFE_API_KEY': ''}):
+            items = sf.feed(s.DATA, 'all')['items']
+        run = subprocess.run(['node', str(Path(__file__).with_name('test_cards.mjs'))], input=json.dumps(items),
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        cards = {c['id']: c for c in json.loads(run.stdout)}
+        self.assertEqual(len(cards), len(items) - 1)  # the thread's second post sits inside the first one
+        for c in cards.values():
+            self.assertIn('class="social-badge net-', c['html'])
+            self.assertRegex(c['html'], r'<span class="wz-sr">on (X|Reddit)</span>')
+            self.assertIn('class="social-avatar"', c['html'])
+        rt = cards['x:100000000000000008']['html']
+        self.assertIn('Fixture X One reposted', rt)
+        self.assertIn('Original Author', rt)
+        self.assertIn('picsum.photos', rt)  # the original author's photo, not the reposter's
+        quote = next(c['html'] for c in cards.values() if 'social-quote' in c['html'])
+        self.assertIn('Quoted Person', quote)
+        self.assertIn('Markets are a voting machine', quote)
+        reply = next(c['html'] for c in cards.values() if 'fixture_friend' in c['html'])
+        self.assertIn('Replying to <span class="social-handle">@fixture_friend</span>', reply)
+        long = next(c for c in cards.values() if 'build log' in c['html'])
+        self.assertIn('social-text clamped', long['html'])
+        self.assertIn('Read more', long['html'])
+        self.assertEqual(long['thread'], 1)
+        self.assertIn('Show thread (2 posts)', long['html'])
+        self.assertTrue(any('points' in c['html'] and 'comments' in c['html'] for c in cards.values()))
+        self.assertIn('Open on X', rt)
+
+    def test_check_now_shows_as_fetching_while_it_runs(self):
+        """The refresh button stays busy while a Check now runs (wizard-social#18 with #17's busy standard)."""
+        sf.import_follows(s.DATA, 'reddit', text='python')
+        sf.tick(s.DATA, s)
+        self.assertEqual(sf.feed(s.DATA, 'reddit')['fetching'], [])
+        seen = []
+        real = sf._fetch_network
+        with patch.object(sf, '_fetch_network', side_effect=lambda *a, **k: (seen.append(sf.feed(s.DATA, 'reddit')['fetching']), real(*a, **k))[1]):
+            sf.fetch_now(s.DATA, s, 'reddit')
+        self.assertEqual(seen, [['reddit']])
+        self.assertEqual(sf.feed(s.DATA, 'reddit')['fetching'], [])
+
+    def test_reddit_listing_has_score_comments_and_self_text(self):
+        sf.import_follows(s.DATA, 'reddit', text='python')
+        sf.tick(s.DATA, s)
+        items = sf.feed(s.DATA, 'reddit')['items']
+        self.assertEqual(len(items), 2)
+        self.assertTrue(all(isinstance(p['score'], int) and isinstance(p['comments'], int) for p in items))
+        self.assertTrue(any(len(p['text']) > 300 for p in items))
+
     def test_jev_outage_never_hides_posts_and_no_jev_says_so(self):
         sf.import_follows(s.DATA, 'x', text='fixture_x_one')
         sf.tick(s.DATA, s)
@@ -242,15 +323,15 @@ class SocialFeedTests(unittest.TestCase):
         with patch.object(sf, 'score_post', side_effect=RuntimeError('Provider HTTP 503')):
             sf.rank_pending(s.DATA, s, wait=True)
         d = sf.feed(s.DATA, 'x')
-        self.assertEqual((d['total'], d['filtered_total'], d['waiting']), (3, 0, 3))  # shown by time, not filtered out
+        self.assertEqual((d['total'], d['filtered_total'], d['waiting']), (6, 0, 6))  # shown by time, not filtered out
         with sf.db(s.DATA) as c:  # ten minutes later it is asked again
             c.execute("UPDATE scores SET at='2000-01-01T00:00:00Z'")
         sf.rank_pending(s.DATA, s, wait=True)
         d = sf.feed(s.DATA, 'x')
-        self.assertEqual((d['total'], d['filtered_total'], d['waiting']), (2, 1, 0))
+        self.assertEqual((d['total'], d['filtered_total'], d['waiting']), (5, 1, 0))
         with patch.dict(os.environ, {'TYPESAFE_API_KEY': ''}):
             d = sf.feed(s.DATA, 'x')
-            self.assertEqual((d['total'], d['filtered_total']), (3, 0))
+            self.assertEqual((d['total'], d['filtered_total']), (6, 0))
             self.assertIn('Jev', d['rules_note'])
 
     def test_x_archive_id_already_followed_by_handle(self):
