@@ -61,12 +61,14 @@ window.ConnectUI=(()=>{
     if(!link)return openSheet(`Sign in to ${n}`,`<p class="social-note">${esc(n)} shows who you follow only to you. Sign in on ${esc(n)} yourself; your agent then reads your following page once. Read-only: no likes, follows or posts.</p><div class="wz-actions">${page?`<a class="wz-button quiet" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)}</a>`:''}<button class="wz-button" data-connect="read">Ask your agent to read it</button></div>`,r.network);
     if(r.waiting&&sheet)return;
     openSheet(`Sign in to ${n}`,`<p class="social-note">${r.handle?`Found you as ${esc(r.network==='reddit'?r.handle:'@'+r.handle)}. `:''}Sign in below, then tap <strong>Done, give it back</strong>. Wizard Social reads who you follow once. Read-only: no likes, follows or posts.</p>${new URL(link).origin===location.origin?`<iframe class="social-signin-frame" src="${esc(link)}" title="${esc(n)} sign-in in your Wizard's browser" allow="clipboard-read; clipboard-write"></iframe><p class="social-note"><a href="${esc(link)}" target="_blank" rel="noopener">Open full screen</a></p>`:`<div class="wz-actions"><a class="wz-button" href="${esc(link)}" target="_blank" rel="noopener">Sign in</a></div>`}`,r.network);
-    clearInterval(openSheet.t);let tries=0,asking=false;openSheet.t=setInterval(async()=>{if(!sheet||++tries>300){clearInterval(openSheet.t);return}if(asking)return;asking=true;
-      try{const x=await api('connect/finish',{network:r.network},{timeout:120000});asking=false;if(x.waiting){if(x.reading)note(`Reading who you follow on ${n}…`,true);return}clearInterval(openSheet.t);closeSheet();
+    clearInterval(openSheet.t);let tries=0,asking=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>300){clearInterval(openSheet.t);return}
+      // Waiting answers in a moment; an ask that runs longer is the read after the owner's Done (up to 2 minutes).
+      if(asking){if(Date.now()-asking>6000)note(`Reading who you follow on ${n}…`,true,true);return}asking=Date.now();
+      try{const x=await api('connect/finish',{network:r.network},{timeout:120000});asking=0;if(x.waiting){if(x.reading)note(`Reading who you follow on ${n}…`,true);return}clearInterval(openSheet.t);closeSheet();
         if(x.gone)return toast(`The ${n} sign-in ended. Tap ${n} to start again.`);toast(added(x));await load();paint();watch()}
-      catch(e){asking=false;clearInterval(openSheet.t);closeSheet();toast(e.message)}},3000)}
+      catch(e){asking=0;clearInterval(openSheet.t);closeSheet();toast(e.message)}},3000)}
   // Progress in the open sheet; busy: a spinner, and the finished sign-in view makes room for it.
-  function note(text,busy){const p=sheet?.querySelector('.social-note');if(!p)return;p.innerHTML=(busy?SPIN:'')+esc(text);p.setAttribute('role','status');if(busy)sheet.querySelectorAll('.social-signin-frame,.social-signin-frame+.social-note').forEach(x=>x.remove())}
+  function note(text,busy,keep){const p=sheet?.querySelector('.social-note');if(!p)return;p.innerHTML=(busy?SPIN:'')+esc(text);p.setAttribute('role','status');if(busy&&!keep)sheet.querySelectorAll('.social-signin-frame,.social-signin-frame+.social-note').forEach(x=>x.remove())}
   // YouTube's permission: Wizard's own Allow sheet over this app (WizardApp.access.allow), which opens only right after
   // a tap. Once the box knows the Google app waits for an Allow (status needs:'allow'), the tile's tap asks it first.
   // When it can't open (the tap went stale during the round trip, an older Wizard, a plain browser tab) this sheet's
