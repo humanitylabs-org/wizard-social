@@ -10,7 +10,7 @@
     "social"
   ],
   "description": "Opens on a network switcher (All, YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon, Wizard Social) and one feed of the people you follow there, ranked by your agent against your own plain-language rules. Import who you follow from a data download, pasted handles, your Google account (YouTube) or a Bluesky/Mastodon handle; your Wizard fetches their public posts itself and never signs in to your accounts. The invite-only Wizard Social network is one more network in the switcher. Paid providers use your own keys; with none, the free networks still work. Your data stays in this app's own folder.",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "0.4.0",
   "source": "https://github.com/humanitylabs-org/wizard-social",
   "exposable": false,
@@ -19,7 +19,7 @@
     "arm64"
   ],
   "created_at": 1797167982244,
-  "updated_at": 1797167982244,
+  "updated_at": 1797172248445,
   "dynamic_config": true,
   "min_tipi_version": "4.8.0",
   "uid": 1000,
