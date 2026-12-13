@@ -322,6 +322,23 @@ class SocialFeedTests(unittest.TestCase):
         self.assertEqual(max(len(p['media']) for p in items.values()), 3)
         self.assertTrue(all(p['avatar'] for p in items.values()))
 
+    @unittest.skipUnless(shutil.which('node'), 'node runs the Connect screen')
+    def test_switch_on_youtube_opens_googles_step_wherever_social_is_served(self):
+        """wizard-social#24 (James, 14 Dec 2026: "YouTube doesn't work, got stuck here"): on the owner route /social/ the
+        Switch on YouTube button opened the Google app's home. Only the shell knows where Google lives, so wherever Social
+        is served (an owner route, /wizard-social/, its own port) the button asks the shell for Google AT its step."""
+        shell = 'https://box.example.ts.net'
+        cases = [{'href': h, 'shell': shell} for h in (shell + '/social/', shell + '/wizard-social/', 'https://box.example.ts.net:8446/')]
+        cases.append({'href': 'http://127.0.0.1:9197/wizard-social/', 'shell': None})  # a bare local run: beside it
+        run = subprocess.run(['node', str(Path(__file__).with_name('test_connect_link.mjs'))], input=json.dumps(cases),
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        got = json.loads(run.stdout)
+        step = shell + '/wizard-os-home/?open=wizard-google&page=%3Fstart%3Dservice%26service%3Dyoutube'
+        self.assertEqual([g['step'] for g in got[:3]], [step] * 3)
+        self.assertEqual([g['home'] for g in got[:3]], [shell + '/wizard-os-home/?open=wizard-google'] * 3)
+        self.assertEqual(got[3]['step'], 'http://127.0.0.1:9197/wizard-google/?start=service&service=youtube')
+
     @unittest.skipUnless(shutil.which('node'), 'node renders the cards')
     def test_cards_show_avatar_badge_repost_quote_reply_and_thread(self):
         """wizard-social#18: every card has the photo (or initials) with its network's badge, said in words too; a repost,

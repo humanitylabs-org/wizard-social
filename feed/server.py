@@ -65,8 +65,8 @@ def trusted_origins():
 
 def shell_origin():
     """The Wizard shell's origin: the App Manager lists it first in WIZARD_TRUSTED_ORIGINS (wam trusted_origin_env).
-    Where this app has its own address (`https://<box>:<app port>`) the Google app is not beside it under /wizard-google/,
-    so the Connect screen opens it through the shell (`?open=wizard-google`, wizard-social#17)."""
+    Only the shell knows where the Google app lives (an owner route, /wizard-google/ or a port of its own), so the Connect
+    screen opens it through the shell at the step it needs (`?open=wizard-google&page=<step>`, wizard-social#17, #24)."""
     first = next((o.strip().rstrip('/') for o in os.environ.get('WIZARD_TRUSTED_ORIGINS', '').split(',') if o.strip()), '')
     return first if first.startswith('https://') else None
 
