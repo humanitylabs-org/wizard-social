@@ -250,7 +250,7 @@ def signin_link(data_dir, network, known=None, handle=None):
     if d and isinstance(d.get('url'), str) and d['url'].startswith(('https://', 'http://', '/')):
         handoff = d['url']
         with sf.db(data_dir) as c:
-            sf.put(c, 'signin', {'network': network, 'handle': handle, 'page': page, 'at': time.time()})
+            sf.put(c, 'signin', {'network': network, 'handle': handle, 'page': page, 'at': time.time(), 'link': handoff})
     return {'network': network, 'handoff_url': handoff, 'page': page, 'login': login, 'handle': handle,
             'read_only': True,
             'next': ('Send the owner handoff_url (their Wizard shows its signed-in browser), wait until they tap Done, then '
@@ -272,11 +272,25 @@ def signin_finish(data_dir, network):
     if st is None:
         return None
     if not st.get('owner_done'):
-        return {'network': network, 'waiting': True, 'opened': bool(st.get('owner_opened')), 'active': bool(st.get('active'))}
-    d = _browser('POST', READ_PATH, {'url': pending['page'], 'scrolls': 20})
+        if not st.get('active') or not pending.get('link'):  # expired or replaced before the owner's Done: start over
+            with sf.db(data_dir) as c:
+                sf.put(c, 'signin', {})
+            return None
+        return {'network': network, 'waiting': True, 'opened': bool(st.get('owner_opened')), 'active': True,
+                'handoff_url': pending.get('link'), 'page': pending['page'], 'handle': pending.get('handle')}
+    with LOCK, sf.db(data_dir) as c:  # one read per sign-in, also when the sheet and the agent ask at once
+        pending = sf.get(c, 'signin', {})
+        if pending.get('network') != network:
+            return None
+        if time.time() - float(pending.get('reading') or 0) < 300:
+            return {'network': network, 'waiting': True, 'reading': True, 'active': False, 'handoff_url': None}
+        sf.put(c, 'signin', dict(pending, reading=time.time()))
+    try:
+        d = _browser('POST', READ_PATH, {'url': pending['page'], 'scrolls': 20})
+    finally:
+        with sf.db(data_dir) as c:
+            sf.put(c, 'signin', {})
     names = follows_on_page(network, d.get('links'), pending.get('handle'))
-    with sf.db(data_dir) as c:
-        sf.put(c, 'signin', {})
     if not names:
         raise ValueError(f'Your {sf.NETWORKS[network]} page showed no one you follow. Tap {sf.NETWORKS[network]} to sign in again.')
     out = sf.import_follows(data_dir, network, text='\n'.join(names))

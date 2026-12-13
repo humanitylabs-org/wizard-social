@@ -128,7 +128,7 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(qa_fake_social.BROWSER['page'], 'https://www.instagram.com/fixture_me_ig/following/')
             # The owner is still signing in: the same sign-in, no new link and nothing read yet
             wait = self.mcp_tool('social_import_following', {'network': 'instagram'})
-            self.assertTrue(wait['waiting'])
+            self.assertEqual((wait['waiting'], wait['handoff_url']), (True, first['handoff_url']))  # same link again
             self.assertEqual(qa_fake_social.BROWSER['reads'], 0)
             # The owner taps Done in the viewer; the sheet's next ask reads the page once and imports it
             urllib.request.urlopen(urllib.request.Request(base + '/browser/handoff/done', data=b'{}', method='POST'))
