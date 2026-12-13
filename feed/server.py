@@ -29,7 +29,7 @@ import socialfeed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.3'
+VERSION = '0.4.4'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
@@ -160,6 +160,7 @@ def fetch_soon(network_id=None):
     portal = wizard_social()
     if portal:
         socialfeed.wizard_social_follows(DATA, me)
+    socialfeed.checking(DATA, network_id, portal)  # shows as busy from this answer on, not only once the thread runs
     threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, network_id, portal), name='social-fetch', daemon=True).start()
 
 
