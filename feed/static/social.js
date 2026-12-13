@@ -47,7 +47,7 @@ window.SocialUI=(()=>{
   function avatar(p,size){const name=String(p.author_name||p.author||'?').replace(/^[@/]+|^[ru]\//,'').trim()||'?',initials=name.split(/[\s_.-]+/).filter(Boolean).map(w=>w[0]).slice(0,2).join('').toUpperCase()||'?',img=safe(p.avatar);
     return `<span class="social-avatar${size?' '+size:''}" data-tone="${name.length%5}" data-initials="${esc(initials)}">${img?`<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:esc(initials)}</span>`}
   // The network's mark sits on the avatar's corner, opaque, one glyph family; screen readers hear "on X".
-  const badged=x=>`<span class="social-avatar-wrap">${avatar(x)}<span class="social-badge net-${esc(x.network)}" title="${esc(netName(x))}">${glyph(x.network)}<span class="wz-sr">on ${esc(netName(x))}</span></span></span>`;
+  const badged=x=>`<span class="social-avatar-wrap">${avatar(x.network==='reddit'&&/^r\//.test(x.author||'')?{...x,author_name:x.author}:x)}<span class="social-badge net-${esc(x.network)}" title="${esc(netName(x))}">${glyph(x.network)}<span class="wz-sr">on ${esc(netName(x))}</span></span></span>`;
   function head(x){const rd=x.network==='reddit'&&/^r\//.test(x.author||''),h=rd?x.author_name:handleOf(x),t=x.original_published_at||x.published_at;return `<header class="social-head"><strong class="social-name">${esc(rd?x.author:x.author_name||x.author)}</strong>${h?`<span class="social-handle">${esc(h)}</span>`:''}<span class="social-dot" aria-hidden="true">·</span><time class="social-time" datetime="${esc(t)}" title="${esc(full(t))}">${esc(ago(t))}</time></header>`}
   // kept for the Filtered out list and the viewers
   function meta(x){return `<div class="social-meta">${avatar(x,'small')}${head(x)}</div>`}

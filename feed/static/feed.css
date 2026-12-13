@@ -189,3 +189,6 @@ body.social-viewer-open { overflow: hidden; }
 .social-tabs [data-action="fetch"][aria-busy="true"] { opacity: .8; }
 @media (prefers-reduced-motion: reduce) { .social-spinner, .social-tabs [aria-busy="true"] .icon { animation-duration: 2.4s; } }
 .social-card.photo .social-head { min-height: 44px; align-items: center; }
+.social-tab { max-width: 720px; margin-inline: auto; }
+.social-thread-toggle { margin: calc(-1 * var(--wz-space-2)) 0; }
+.social-foot { margin-top: calc(-1 * var(--wz-space-2)); }
