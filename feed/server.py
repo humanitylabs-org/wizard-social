@@ -35,7 +35,7 @@ BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
 STOP = threading.Event()
 WAKE = threading.Event()  # an import landed: the feed loop checks now instead of at its next 30-second tick
 STATIC = {'index.html', 'app.js', 'social.js', 'feed.css', 'wizard-tokens.css', 'wizard-ui.css', 'standalone-tokens.css', 'boot.js',
-          'wizard-sheet.js', 'icon.png', 'icon-192.png', 'icon-maskable.png', 'icon.svg', 'favicon.svg', 'manifest.webmanifest'}
+          'wizard-sheet.js', 'icon.png', 'icon-192.png', 'icon-maskable.png', 'favicon-32.png', 'manifest.webmanifest'}
 mimetypes.add_type('application/manifest+json', '.webmanifest')
 
 # ----- provider keys: the install form's values, replaced by what the owner saves in Following > Keys -----
