@@ -58,7 +58,7 @@ screen and the empty Feed become one Connect screen, a tile per network saying i
 best path the box has (Google app for YouTube, SocialData by username for X, the public API for Bluesky and Mastodon,
 the owner's own sign-in plus the agent reading the following page once for Instagram, TikTok and Reddit). Uploads,
 pasted handles, intervals and keys move under "More ways and settings". The agent gets `social_connect_status`,
-`social_import_following` and `social_signin_link` (only while the switch is on).
+`social_import_following` and `social_signin_link`.
 
 Keys: the optional install fields, or Following > Keys (saved in the app's data folder, never shown again).
 Everything lives in the app's own data folder (`/data`: `social-feed.sqlite`, `keys.json`, `receipts/`,
