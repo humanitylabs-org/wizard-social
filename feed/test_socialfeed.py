@@ -277,7 +277,7 @@ class SocialFeedTests(unittest.TestCase):
                 network.configure(s, 'https://user:pw@example.com/path')
             st = network.configure(s, origin)  # the relay at :9 does not answer: not linked, and it says so
             self.assertEqual((st['portal'], st['network'], st['linked']), (origin, 'http://127.0.0.1:9', False))
-            self.assertEqual(st['link_url'], f"{origin}/#link-agent={st['agent_pubkey']}")
+            self.assertEqual(st['link_url'], f"{origin}/#link-agent={st['agent_pubkey']}&link-app=wizard-social")
             self.assertTrue(st['error'])
             self.assertFalse(s.wizard_social())
         finally:
@@ -373,6 +373,17 @@ class SocialFeedTests(unittest.TestCase):
             self.assertTrue(d['on'])
             self.assertEqual({n['id']: n['accounts'] for n in d['networks']}['instagram'], 3)
             self.assertEqual(len(requests.get(u + '/api/social-feed/accounts?network=x').json()['accounts']), 3)
+            # the switcher's network is remembered on the box (a sandboxed window may refuse browser storage)
+            self.assertEqual(requests.post(u + '/api/social-feed/view', json={'network': 'x'}, headers=h).json()['network'], 'x')
+            self.assertEqual(requests.get(u + '/api/social-feed').json()['network'], 'x')
+            self.assertEqual(requests.post(u + '/api/social-feed/view', json={'network': 'nope'}, headers=h).status_code, 400)
+            st = requests.get(u + '/api/network').json()
+            self.assertEqual((st['linked'], st['portal']), (False, ''))
+            self.assertEqual(requests.get(u + '/api/switches').json()['switches'], [])
+            keys = requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'yt-key'}}, headers=h).json()
+            self.assertNotIn('yt-key', json.dumps(keys))
+            self.assertEqual(requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'x'}},
+                                           headers={'Origin': 'https://evil.example', 'Content-Type': 'application/json'}).status_code, 403)
         finally:
             srv.shutdown()
             s.PORT = oldport

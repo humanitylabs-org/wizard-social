@@ -164,12 +164,12 @@ def last_view():
     return v if v == 'all' or v in socialfeed.NETWORKS else 'all'
 
 
-def remember_view(network):
-    if network != 'all' and network not in socialfeed.NETWORKS:
+def remember_view(shown):
+    if shown != 'all' and shown not in socialfeed.NETWORKS:
         raise ValueError('Unknown network')
     with socialfeed.db(DATA) as c:
-        socialfeed.put(c, 'view', network)
-    return network
+        socialfeed.put(c, 'view', shown)
+    return shown
 
 
 # ----- MCP: the owner's agent reads and sets the feed rules -----
@@ -282,8 +282,8 @@ class Handler(BaseHTTPRequestHandler):
                 return (query.get(k) or [d])[0]
             try:
                 if path == '/api/social-feed':
-                    network = one('network') or last_view()
-                    return self.send(200, dict(socialfeed.feed(DATA, network, wizard_social()), on=True,
+                    shown = one('network') or last_view()
+                    return self.send(200, dict(socialfeed.feed(DATA, shown, wizard_social()), on=True,
                                                rules_all=socialfeed.rules_get(DATA)['rules']))
                 if path == '/api/social-feed/accounts':
                     return self.send(200, {'network': one('network'), 'accounts': socialfeed.accounts(DATA, one('network'))})

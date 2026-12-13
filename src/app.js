@@ -57,7 +57,7 @@ async function start(){
  if(descriptorNetwork){let received;try{received=new URL(descriptorNetwork).origin}catch{throw Error('This invitation has an invalid network descriptor.')}if(received!==config.networkApi)throw Error('This invitation is for a different network. Open the portal configured for that network.');}
  inviteToken=params.get('invite')||sessionStorage.getItem('ws:invite')||'';
  if(inviteToken){sessionStorage.setItem('ws:invite',inviteToken);history.replaceState(null,'','/');}
- const agentLink=pendingLinkFromHash(params);if(agentLink){sessionStorage.setItem('ws:link-agent',agentLink);history.replaceState(null,'','/');}
+ const agentLink=pendingLinkFromHash(params);if(agentLink){sessionStorage.setItem('ws:link-agent',agentLink);sessionStorage.setItem('ws:link-app',params.get('link-app')==='wizard-social'?'wizard-social':'');history.replaceState(null,'','/');}
  channels=createChannels({events,mine:()=>identity?.pubkey,isMember:pk=>members.some(m=>m.pubkey===pk),person,esc,short,sign,publish,toast,render});
  if(channels.hasPending()||location.hash==='#channels')route='channels';
  if(identityRecord?.type==='nip07'&&window.nostr){const connected=await connectNip07(window.nostr);if(connected.pubkey!==identityRecord.pubkey)throw Error('Your signer selected a different identity. Switch it back to your saved public identity before reconnecting.');identity=connected;}

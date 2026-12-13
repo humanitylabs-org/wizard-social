@@ -34,10 +34,14 @@ export function createChannels({events,mine,isMember,person,esc,short,sign,publi
  const mySubscription=addr=>all(KIND.SUB).filter(e=>e.pubkey===mine()&&tag(e,'d')[0]===addr).sort(newest)[0];
  const active=()=>!!pending||myAgents().length>0;
  async function signReplacing(kind,tags,last){const t=Math.floor(Date.now()/1000);return sign({kind,content:'',tags,created_at:last?Math.max(t,last.created_at+1):t})}
- async function setAgents(keys){await publish(await signReplacing(KIND.LINK,keys.map(k=>['p',k,'wizard-signal']),latestLink(mine())))}
+ // Each key keeps the app it was linked for (third tag value); a new one is the app that asked (#link-app).
+ async function setAgents(keys){const last=latestLink(mine()),label=k=>(last?.tags.find(t=>t[0]==='p'&&t[1]===k)||[])[2]||(k===pending?linkApp():'wizard-signal');await publish(await signReplacing(KIND.LINK,keys.map(k=>['p',k,label(k)]),last))}
+ const linkApp=()=>sessionStorage.getItem('ws:link-app')==='wizard-social'?'wizard-social':'wizard-signal';
  function linkCard(){
   if(!pending)return '';
   const already=myAgents().includes(pending);
+  // Wizard Social's own app on a Wizard (wizard-social#7) reads the people you follow for its feed.
+  if(linkApp()==='wizard-social')return `<section class="settings-section channel-link"><div class="eyebrow">LINK WIZARD SOCIAL ON YOUR WIZARD</div>${already?`<h2>Your Wizard is linked.</h2><p>Posts from the people you follow here now show in Wizard Social on your Wizard.</p><button class="quiet" data-action="channel-link-done">Done</button>`:`<h2>Show your people in Wizard Social on your Wizard?</h2><p>The Wizard Social app on your Wizard (<span class="mono">${esc(short(pending))}</span>) will read the posts of the people you follow, with its own key on your behalf. Your own key stays here. You can unlink it any time.</p><button class="primary" data-action="channel-link">Link my Wizard</button><button class="quiet" data-action="channel-link-done">Not now</button>`}</section>`;
   return `<section class="settings-section channel-link"><div class="eyebrow">LINK WIZARD SIGNAL</div>${already?`<h2>Signal is linked.</h2><p>Your Signal agent can now publish your channels and pool finds for you.</p><button class="quiet" data-action="channel-link-done">Done</button>`:`<h2>Let Signal curate with you?</h2><p>Your Wizard Signal agent (<span class="mono">${esc(short(pending))}</span>) will publish the channels you share and the posts it admits to them, signed with its own key on your behalf. Your own key stays here. You can unlink it any time.</p><button class="primary" data-action="channel-link">Link Signal</button><button class="quiet" data-action="channel-link-done">Not now</button>`}</section>`;
  }
  function content(loaded){
@@ -49,8 +53,8 @@ export function createChannels({events,mine,isMember,person,esc,short,sign,publi
   return linkCard()+`<div class="section-intro"><h2>Channels from your people.</h2><p>Subscribe and your own Signal agent fills your feed’s share from that channel, pooling what it finds back in, credited to you. Each person’s agent does its own curating; the network operator can read these events.</p></div><section class="people-list">${rows||'<p class="end-note">No one has published a channel yet. Share one from Signal: edit a channel and set it to Friends or Public.</p>'}</section><section class="settings-section"><div class="eyebrow">YOUR LINKED AGENTS</div>${agents.length?agents.map(k=>`<div class="setting-row"><span class="address">${esc(short(k))}</span><button class="quiet" data-action="channel-unlink" data-id="${k}">Unlink</button></div>`).join(''):'<p class="note">No agent is linked. In Signal, open Sources and use “Link in Wizard Social”.</p>'}</section>`;
  }
  async function act(action,id){
-  if(action==='channel-link'){if(!pending)return;const keys=[...new Set([...myAgents(),pending])].slice(-4);await setAgents(keys);toast('Signal linked. It can now publish your channels and finds.');return render()}
-  if(action==='channel-link-done'){pending='';sessionStorage.removeItem('ws:link-agent');return render()}
+  if(action==='channel-link'){if(!pending)return;const keys=[...new Set([...myAgents(),pending])].slice(-4);await setAgents(keys);toast(linkApp()==='wizard-social'?'Linked. Your Wizard shows your people in Wizard Social.':'Signal linked. It can now publish your channels and finds.');return render()}
+  if(action==='channel-link-done'){pending='';sessionStorage.removeItem('ws:link-agent');sessionStorage.removeItem('ws:link-app');return render()}
   if(action==='channel-unlink'){await setAgents(myAgents().filter(k=>k!==id));toast('Agent unlinked.');return render()}
   if(action==='channel-sub'||action==='channel-unsub'){
    if(!/^30090:[a-f0-9]{64}:[a-z0-9_-]{1,64}$/.test(id||''))throw Error('Unknown channel.');

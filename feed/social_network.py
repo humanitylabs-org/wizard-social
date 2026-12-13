@@ -137,7 +137,7 @@ def status(s):
     pk = agent_pubkey(s)
     portal = st.get('portal', '')
     return {'network': api(s), 'portal': portal, 'agent_pubkey': pk, 'agent_npub': nostr.npub(pk), 'linked': bool(st.get('owner')),
-            'link_url': f'{portal}/#link-agent={pk}' if portal else '', 'owner': st.get('owner', ''),
+            'link_url': f'{portal}/#link-agent={pk}&link-app=wizard-social' if portal else '', 'owner': st.get('owner', ''),
             'owner_name': st.get('owner_name', ''), 'checked': st.get('checked'), 'error': st.get('error', '')}
 
 
