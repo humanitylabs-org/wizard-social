@@ -1,0 +1,342 @@
+"""Wizard Social's feed (wizard-social#7): imports, fetches, rules, keys and the HTTP/MCP surface, against synthetic
+providers only. Run: SOCIAL_TEST_SCRATCH=$TMPDIR python3 -m unittest test_socialfeed (from feed/)."""
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+import server as s  # puts httplite in place of requests on a stock Python
+import requests
+
+import network
+import qa_fake_server
+import qa_fake_social
+import safeguards
+import socialfeed as sf
+
+
+class SocialFeedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fake = ThreadingHTTPServer(('127.0.0.1', 0), qa_fake_server.Fake)
+        threading.Thread(target=cls.fake.serve_forever, daemon=True).start()
+        f = f'http://127.0.0.1:{cls.fake.server_port}'
+        cls.env = {'SOCIAL_YOUTUBE_WEB_BASE': f, 'SOCIAL_REDDIT_BASE': f, 'SOCIAL_BSKY_BASE': f, 'SOCIAL_MASTODON_BASE': f,
+                   'SOCIAL_APIFY_BASE': f, 'APIFY_TOKEN': 'fixture', 'SOCIAL_JEV_URL': f + '/v1/systemone', 'TYPESAFE_API_KEY': 'fixture',
+                   'SOCIALDATA_API_KEY': 'fixture'}
+        cls.samples = tempfile.mkdtemp(dir=os.environ.get('SOCIAL_TEST_SCRATCH'))
+        qa_fake_social.samples(cls.samples)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fake.shutdown()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get('SOCIAL_TEST_SCRATCH'))
+        self.old = s.DATA
+        s.DATA = Path(self.tmp.name)
+        self.envp = patch.dict(os.environ, self.env)
+        self.envp.start()
+        self.installed = patch.dict(s.INSTALLED, {k: os.environ.get(k, '') for k in s.KEYS})
+        self.installed.start()
+        import xpool
+        self.search = patch.object(xpool, 'SEARCH', f'http://127.0.0.1:{self.fake.server_port}/twitter/search')
+        self.search.start()
+        s.init()
+
+    def tearDown(self):
+        self.search.stop()
+        self.installed.stop()
+        self.envp.stop()
+        s.DATA = self.old
+        self.tmp.cleanup()
+
+    def upload(self, name):
+        return sf.import_follows(s.DATA, name.split('-')[0], upload=(Path(self.samples) / name).read_bytes(), filename=name)
+
+    def test_no_switch_and_rules_tools_listed(self):
+        self.assertEqual(s.switches()['switches'], [])
+        names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
+        self.assertEqual(names, ['social_rules_get', 'social_rules_set'])
+
+    def test_youtube_subscriptions_come_through_the_google_app(self):
+        no_google = patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')})
+        with no_google:
+            self.assertFalse(sf.google_link()[0])
+            self.assertFalse({n['id']: n for n in sf.networks(s.DATA)}['youtube']['importable']['google'])
+            with self.assertRaisesRegex(ValueError, 'Install the Google app'):
+                sf.import_follows(s.DATA, 'youtube', google=True)
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), f'http://127.0.0.1:{self.fake.server_port}')
+        qa_fake_social.GOOGLE.update(allowed=False, requests=[])
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}):
+            self.assertTrue({n['id']: n for n in sf.networks(s.DATA)}['youtube']['importable']['google'])
+            with self.assertRaisesRegex(ValueError, 'allow it'):
+                sf.import_follows(s.DATA, 'youtube', google=True)  # first time: Wizard Social asks the Google app
+            self.assertEqual(qa_fake_social.GOOGLE['requests'][0]['operations'], ['youtube.subscriptions'])
+            first = sf.import_follows(s.DATA, 'youtube', google=True)
+            self.assertEqual((first['added'], first['total']), (2, 2))
+            again = sf.import_follows(s.DATA, 'youtube', text='https://www.youtube.com/channel/UCfixture000000000000001')
+            self.assertEqual((again['added'], again['total']), (0, 2))  # merges with the Google import
+            names = {a['account']: a['name'] for a in sf.accounts(s.DATA, 'youtube')}
+            self.assertEqual(names['UCfixture000000000000001'], 'FAKE fixturechan')
+            with self.assertRaisesRegex(ValueError, 'Only YouTube'):
+                sf.import_follows(s.DATA, 'x', google=True)
+
+    def test_instagram_download_import_merges_without_duplicates(self):
+        first = self.upload('instagram-download.zip')
+        self.assertEqual((first['added'], first['total']), (3, 3))
+        self.assertEqual(sorted(a['handle'] for a in sf.accounts(s.DATA, 'instagram')), qa_fake_social.IG_ACCOUNTS)
+        again = self.upload('instagram-download.zip')
+        self.assertEqual((again['added'], again['total']), (0, 3))
+
+    def test_tiktok_x_archive_and_paste(self):
+        self.assertEqual(self.upload('tiktok-user_data.json')['total'], 3)
+        self.assertEqual(sf.import_follows(s.DATA, 'x', upload=(Path(self.samples) / 'x-archive.zip').read_bytes())['added'], 2)
+        pasted = sf.import_follows(s.DATA, 'x', text=(Path(self.samples) / 'handles.txt').read_text())
+        self.assertEqual(pasted['added'], 3)
+        self.assertEqual(sf.import_follows(s.DATA, 'reddit', text='r/python\nhttps://www.reddit.com/r/LocalLLaMA/\nnot a sub!')['added'], 2)
+        with self.assertRaises(ValueError):
+            sf.import_follows(s.DATA, 'instagram', upload=b'PK\x03\x04broken')
+
+    def test_fetch_rules_and_filtered_out(self):
+        self.upload('instagram-download.zip')
+        sf.import_follows(s.DATA, 'x', text='@fixture_x_one\nfixture_x_two\nfixture_x_three')
+        sf.import_follows(s.DATA, 'youtube', text='@fixturechan')
+        sf.import_follows(s.DATA, 'reddit', text='python\nrust')
+        sf.import_follows(s.DATA, 'bluesky', handle='me.bsky.social')
+        sf.import_follows(s.DATA, 'mastodon', handle='me@fixture.social')
+        self.upload('tiktok-user_data.json')
+        runs = {r['network']: r for r in sf.tick(s.DATA, s)}
+        for n in ('instagram', 'x', 'youtube', 'reddit', 'bluesky', 'mastodon', 'tiktok'):
+            self.assertGreater(runs[n]['posts'], 0, n)
+            self.assertEqual(runs[n]['error'], '', n)
+        d = sf.feed(s.DATA, 'all')
+        self.assertEqual(d['switcher'], ['all', 'youtube', 'instagram', 'tiktok', 'x', 'reddit', 'bluesky', 'mastodon'])
+        self.assertTrue(any('crypto' in x['text'] for x in d['items']))
+        self.assertTrue(all(x['url'].startswith('https://') for x in d['items']))
+        yt = sf.feed(s.DATA, 'youtube')['items']
+        self.assertTrue(any(x['vertical'] for x in yt) and any(not x['vertical'] for x in yt))
+        self.assertEqual(len([x for x in yt if x.get('vertical')]), 3)
+        net = {n['id']: n for n in d['networks']}
+        self.assertGreater(net['x']['cost_7d_usd'], 0)
+        self.assertGreater(net['instagram']['cost_7d_usd'], 0)
+        receipts = list((s.DATA / 'receipts').glob('social-x-*.json'))
+        self.assertTrue(receipts)
+        # The agent sets a rule through MCP: crypto leaves X and All, and is listed with the reason.
+        out = s.mcp({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'social_rules_set', 'arguments': {'network': 'x', 'rules': 'no posts about crypto'}}})
+        self.assertFalse(out['result']['isError'])
+        sf.rank_pending(s.DATA, s, wait=True)
+        sf.rank_pending(s.DATA, s, wait=True)
+        x = sf.feed(s.DATA, 'x')
+        self.assertFalse(any('crypto' in p['text'] for p in x['items']))
+        self.assertEqual(x['filtered_total'], 3)
+        self.assertIn('no posts about crypto', x['filtered'][0]['reason'])
+        every = sf.feed(s.DATA, 'all')
+        self.assertFalse(any('crypto' in p['text'] and p['network'] == 'x' for p in every['items']))
+        self.assertTrue(any('crypto' in p['text'] and p['network'] == 'instagram' for p in every['items']))
+        got = s.mcp({'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'social_rules_get', 'arguments': {}}})
+        self.assertEqual(got['result']['structuredContent']['rules']['x'], 'no posts about crypto')
+        # Turning one account off removes its posts; turning it back on returns them.
+        sf.set_account(s.DATA, 'x', 'fixture_x_one', False)
+        self.assertFalse(any(p['account'] == 'fixture_x_one' for p in sf.feed(s.DATA, 'x')['items']))
+        # Removing a provider key: only that network is Not connected.
+        with patch.dict(os.environ, {'APIFY_TOKEN': ''}):
+            d = sf.feed(s.DATA, 'all')
+            net = {n['id']: n for n in d['networks']}
+            self.assertFalse(net['instagram']['connected'])
+            self.assertIn('Apify', net['instagram']['not_connected'])
+            self.assertNotIn('instagram', d['switcher'])
+            self.assertIn('x', d['switcher'])
+            self.assertFalse(any(p['network'] in ('instagram', 'tiktok') for p in d['items']))
+
+    def test_jev_outage_never_hides_posts_and_no_jev_says_so(self):
+        sf.import_follows(s.DATA, 'x', text='fixture_x_one')
+        sf.tick(s.DATA, s)
+        sf.rules_set(s.DATA, 'x', 'no posts about crypto')
+        with patch.object(sf, 'score_post', side_effect=RuntimeError('Provider HTTP 503')):
+            sf.rank_pending(s.DATA, s, wait=True)
+        d = sf.feed(s.DATA, 'x')
+        self.assertEqual((d['total'], d['filtered_total'], d['waiting']), (3, 0, 3))  # shown by time, not filtered out
+        with sf.db(s.DATA) as c:  # ten minutes later it is asked again
+            c.execute("UPDATE scores SET at='2000-01-01T00:00:00Z'")
+        sf.rank_pending(s.DATA, s, wait=True)
+        d = sf.feed(s.DATA, 'x')
+        self.assertEqual((d['total'], d['filtered_total'], d['waiting']), (2, 1, 0))
+        with patch.dict(os.environ, {'TYPESAFE_API_KEY': ''}):
+            d = sf.feed(s.DATA, 'x')
+            self.assertEqual((d['total'], d['filtered_total']), (3, 0))
+            self.assertIn('Jev', d['rules_note'])
+
+    def test_x_archive_id_already_followed_by_handle(self):
+        sf.import_follows(s.DATA, 'x', text='fixture_x_gus')
+        sf.import_follows(s.DATA, 'x', upload=(Path(self.samples) / 'x-archive.zip').read_bytes())
+        runs = sf.tick(s.DATA, s)
+        self.assertEqual(runs[0]['error'], '')
+        self.assertEqual(sorted(a['account'] for a in sf.accounts(s.DATA, 'x')), ['fixture_x_gus', 'fixture_x_hal'])
+
+    def test_apify_run_still_going_is_polled_never_launched_twice(self):
+        self.upload('instagram-download.zip')
+        calls = []
+
+        def fake(method, url, token, body=None):
+            calls.append((method, url.split('/v2/')[1].split('?')[0], token))
+            if method == 'POST':
+                self.assertIn('maxTotalChargeUsd=0.50', url)
+                return {'data': {'id': 'r1', 'status': 'RUNNING'}}
+            if 'actor-runs' in url:
+                return {'data': {'id': 'r1', 'status': 'SUCCEEDED', 'defaultDatasetId': 'd1', 'usageTotalUsd': 0.03}}
+            return qa_fake_social.apify_items('apify~instagram-scraper', {'directUrls': ['https://www.instagram.com/fixture_ig_anna/']})
+        with patch.object(safeguards, '_apify_json', side_effect=fake):
+            first = sf.fetch_network(s.DATA, 'instagram', s)
+            second = sf.fetch_network(s.DATA, 'instagram', s)
+        self.assertEqual(first['posts'], 0)
+        self.assertEqual((second['posts'], second['cost_usd']), (3, 0.03))
+        self.assertEqual([c[0] for c in calls], ['POST', 'GET', 'GET'])
+        self.assertTrue(all(c[2] == 'fixture' for c in calls))  # the token goes in the Bearer header, never the URL
+
+    def test_mastodon_private_hosts_are_refused(self):
+        with patch.dict(os.environ, {'SOCIAL_MASTODON_BASE': ''}):
+            with self.assertRaises(ValueError):
+                sf.import_follows(s.DATA, 'mastodon', handle='me@localhost.localdomain')
+
+    def test_not_connected_never_fetches(self):
+        sf.import_follows(s.DATA, 'x', text='fixture_x_one')
+        with patch.dict(os.environ, {'SOCIALDATA_API_KEY': ''}):
+            self.assertEqual(sf.tick(s.DATA, s), [])
+            d = sf.feed(s.DATA, 'x')
+        self.assertEqual(d['items'], [])
+        self.assertEqual(d['switcher'], [])
+
+    def test_watermark_and_interval(self):
+        sf.import_follows(s.DATA, 'reddit', text='python')
+        self.assertEqual(len(sf.tick(s.DATA, s)), 1)
+        self.assertEqual(sf.tick(s.DATA, s), [])  # not due again for 2 h
+        with sf.db(s.DATA) as c:
+            self.assertTrue(sf.get(c, 'watermarks')['reddit'])
+            self.assertGreater(sf.get(c, 'due')['reddit'], time.time() + 7000)
+        sf.set_interval(s.DATA, 'reddit', 3600)
+        with self.assertRaises(ValueError):
+            sf.set_interval(s.DATA, 'reddit', 5)
+
+    def test_wizard_social_once_this_apps_key_is_linked(self):
+        owner, friend, stranger = 'a' * 64, 'b' * 64, 'c' * 64
+        now = int(time.time())
+
+        class Relay:
+            def __init__(self, *a, **k):
+                pass
+
+            def call(self, path, *a, **k):
+                return {'members': [{'pubkey': owner, 'name': 'Me'}, {'pubkey': friend, 'name': 'Friend'}, {'pubkey': stranger, 'name': 'Stranger'}],
+                        'agent': {'pubkey': 'f' * 64, 'owner': linked[0]}}
+
+            def query(self, f):
+                if f['kinds'] == [3]:
+                    return [{'id': 'd' * 64, 'pubkey': owner, 'created_at': now, 'kind': 3, 'tags': [['p', friend]], 'content': ''}]
+                return [{'id': 'e' * 64, 'pubkey': friend, 'created_at': now - 60, 'kind': 1, 'tags': [], 'content': 'Hello from a friend'},
+                        {'id': '9' * 64, 'pubkey': stranger, 'created_at': now - 60, 'kind': 1, 'tags': [], 'content': 'Not followed'}]
+        linked = [None]
+        with patch.object(network, 'Relay', Relay):
+            self.assertFalse(s.wizard_social())  # not linked yet: no Wizard Social network
+            self.assertNotIn('wizard-social', [n['id'] for n in sf.networks(s.DATA, portal=False)])
+            linked[0] = owner
+            network.refresh(s)
+            self.assertTrue(s.wizard_social())
+            self.assertEqual(network.status(s)['owner_name'], 'Me')
+            sf.wizard_social_follows(s.DATA, s)
+            out = sf.tick(s.DATA, s, portal=True)
+        self.assertEqual(out[0]['posts'], 1)
+        d = sf.feed(s.DATA, 'wizard-social', portal=True)
+        self.assertEqual([(x['author'], x['text']) for x in d['items']], [('Friend', 'Hello from a friend')])
+        self.assertIn('wizard-social', d['switcher'])
+        self.assertIn('Hello from a friend', [x['text'] for x in sf.feed(s.DATA, 'all', portal=True)['items']])
+
+    def test_spread_at_most_n_in_a_row(self):
+        items = [{'network': 'x', 'account': 'a'}] * 5 + [{'network': 'x', 'account': 'b'}] * 2
+        out = sf.spread(items, 2)
+        self.assertEqual([x['account'] for x in out], ['a', 'a', 'b', 'a', 'a', 'b', 'a'])
+        self.assertEqual(sf.max_in_a_row('friends first, at most 3 posts in a row from one account'), 3)
+
+    def test_keys_saved_in_settings_win_and_are_never_sent_back(self):
+        with patch.dict(s.INSTALLED, {'APIFY_TOKEN': 'from-install'}):
+            s.apply_keys()
+            self.assertEqual(os.environ['APIFY_TOKEN'], 'from-install')
+            out = s.save_keys({'SOCIALDATA_API_KEY': 'sd-new', 'APIFY_TOKEN': 'ap-new'})
+            self.assertEqual(os.environ['SOCIALDATA_API_KEY'], 'sd-new')
+            self.assertEqual(os.environ['APIFY_TOKEN'], 'ap-new')
+            self.assertNotIn('sd-new', json.dumps(out))
+            self.assertEqual({k['id']: k['from'] for k in out['keys']}['APIFY_TOKEN'], 'settings')
+            self.assertEqual(oct((s.DATA / 'keys.json').stat().st_mode & 0o777), '0o600')
+            s.save_keys({'APIFY_TOKEN': ''})  # removing the saved one falls back to the install form's
+            self.assertEqual(os.environ['APIFY_TOKEN'], 'from-install')
+            with self.assertRaises(ValueError):
+                s.save_keys({'HOME': 'x'})
+
+    def test_move_from_signal_once_with_the_same_counts(self):
+        import move_from_signal as mv
+        signal = Path(self.tmp.name) / 'signal-data'
+        signal.mkdir()
+        social, s.DATA = s.DATA, signal  # build a Signal Social-tab folder with the same code Signal ran
+        sf.init(signal)
+        self.upload('instagram-download.zip')
+        sf.import_follows(signal, 'x', text='fixture_x_one\nfixture_x_two\nfixture_x_three')
+        sf.import_follows(signal, 'reddit', text='python')
+        sf.rules_set(signal, 'x', 'no posts about crypto')
+        sf.set_interval(signal, 'reddit', 3600)
+        sf.tick(signal, s)
+        s.DATA = social
+        env = Path(self.tmp.name) / 'app.env'
+        env.write_text('SOCIALDATA_API_KEY=sd-signal\nAPIFY_TOKEN="ap-signal"\nOTHER=x\n')
+        first = mv.move(signal, social, env)
+        self.assertEqual({t: first['wizard_social'][t] for t in ('follows', 'posts', 'runs')},
+                         {t: first['signal'][t] for t in ('follows', 'posts', 'runs')})
+        self.assertEqual(first['signal']['follows'], 7)
+        self.assertEqual(sf.rules_get(social)['rules']['x'], 'no posts about crypto')
+        self.assertEqual({n['id']: n['interval_seconds'] for n in sf.networks(social)}['reddit'], 3600)
+        self.assertEqual(first['keys_added'], ['APIFY_TOKEN', 'SOCIALDATA_API_KEY'])
+        self.assertEqual(json.loads((social / 'keys.json').read_text())['APIFY_TOKEN'], 'ap-signal')
+        again = mv.move(signal, social, env, delete_source=True)
+        self.assertEqual(again['added'], {'follows': 0, 'posts': 0, 'scores': 0, 'runs': 0})
+        self.assertEqual(again['keys_added'], [])
+        self.assertEqual(again['wizard_social'], first['wizard_social'])
+        self.assertTrue(again['deleted_from_signal'])
+        self.assertFalse((signal / 'social-feed.sqlite').exists())
+        self.assertFalse(mv.move(signal, social, env)['moved'])  # nothing left to move
+
+
+    def test_http_routes_work_with_no_switch(self):
+        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        port = srv.server_port
+        oldport, s.PORT = s.PORT, port
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = f'http://127.0.0.1:{port}/wizard-social'
+        h = {'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/json'}
+        try:
+            self.assertTrue(requests.get(u + '/api/social-feed').json()['on'])
+            self.assertEqual(requests.get(u + '/social.js').status_code, 200)
+            raw = (Path(self.samples) / 'instagram-download.zip').read_bytes()
+            r = requests.post(u + '/api/social-feed/upload?network=instagram&name=instagram-download.zip', data=raw,
+                              headers={'Origin': h['Origin'], 'Content-Type': 'application/zip'})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()['added'], 3)
+            bad = requests.post(u + '/api/social-feed/upload?network=instagram', data=raw, headers={'Origin': 'https://evil.example', 'Content-Type': 'application/zip'})
+            self.assertEqual(bad.status_code, 403)
+            self.assertEqual(requests.post(u + '/api/social-feed/import', json={'network': 'x', 'text': 'a\nb\nc'}, headers=h).json()['added'], 3)
+            r = requests.post(u + '/api/social-feed/rules', json={'network': 'all', 'rules': 'friends first'}, headers=h)
+            self.assertEqual(r.json()['rules']['all'], 'friends first')
+            d = requests.get(u + '/api/social-feed?network=all').json()
+            self.assertTrue(d['on'])
+            self.assertEqual({n['id']: n['accounts'] for n in d['networks']}['instagram'], 3)
+            self.assertEqual(len(requests.get(u + '/api/social-feed/accounts?network=x').json()['accounts']), 3)
+        finally:
+            srv.shutdown()
+            s.PORT = oldport
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,62 @@
+{
+  "name": "Wizard Social",
+  "id": "wizard-social",
+  "wizard_type": "service",
+  "available": true,
+  "short_desc": "Everyone you follow, on every network, in one feed your agent ranks.",
+  "author": "Humanity Labs",
+  "port": 9297,
+  "categories": [
+    "social"
+  ],
+  "description": "Opens on a network switcher (All, YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon, Wizard Social) and one feed of the people you follow there, ranked by your agent against your own plain-language rules. Import who you follow from a data download, pasted handles, your Google account (YouTube) or a Bluesky/Mastodon handle; your Wizard fetches their public posts itself and never signs in to your accounts. The invite-only Wizard Social network is one more network in the switcher. Paid providers use your own keys; with none, the free networks still work. Your data stays in this app's own folder.",
+  "tipi_version": 1,
+  "version": "0.4.0",
+  "source": "https://github.com/humanitylabs-org/wizard-social",
+  "exposable": false,
+  "supported_architectures": [
+    "amd64",
+    "arm64"
+  ],
+  "created_at": 1797167982244,
+  "updated_at": 1797167982244,
+  "dynamic_config": true,
+  "min_tipi_version": "4.8.0",
+  "uid": 1000,
+  "gid": 1000,
+  "form_fields": [
+    {
+      "type": "password",
+      "label": "SocialData API key (optional)",
+      "env_variable": "SOCIALDATA_API_KEY",
+      "required": false,
+      "default": "",
+      "hint": "Fetches posts of the X accounts you follow (paid, socialdata.tools). Without it X shows Not connected. You can also add it later in Following."
+    },
+    {
+      "type": "password",
+      "label": "Apify token (optional)",
+      "env_variable": "APIFY_TOKEN",
+      "required": false,
+      "default": "",
+      "hint": "Fetches public Instagram and TikTok posts of the accounts you follow (paid, apify.com, at most $0.50 a run). Without it those two networks show Not connected."
+    },
+    {
+      "type": "password",
+      "label": "YouTube Data API key (optional)",
+      "env_variable": "YOUTUBE_API_KEY",
+      "required": false,
+      "default": "",
+      "hint": "Optional. YouTube works from its free channel feeds without it."
+    },
+    {
+      "type": "password",
+      "label": "Jev (Typesafe) API key (optional)",
+      "env_variable": "TYPESAFE_API_KEY",
+      "required": false,
+      "default": "",
+      "hint": "Ranks each post against your feed rules (paid, typesafe.ai). Without it the feed is newest first."
+    }
+  ],
+  "no_gui": false
+}

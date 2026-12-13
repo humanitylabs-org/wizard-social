@@ -2,6 +2,22 @@
 
 Personal, agent-hosted Nostr portals sharing an invitation-only network. Each person hosts their own portal; the shared relay distributes signed events. Following and chronological display happen on each client. No recommendation injection.
 
+## Wizard app: the feed (wizard-social#7)
+
+On a Wizard, Wizard Social is an App Store app (`wizard.md`, `runtipi/`, `runtime.package: source`): the App Manager
+mounts this repository read-only and runs `python feed/server.py` on the stock Python image (standard library only;
+`feed/httplite.py` stands in for `requests`). It opens on the network switcher (All · YouTube · Instagram · TikTok ·
+X · Reddit · Bluesky · Mastodon · Wizard Social) and the agent-ranked feed that used to be Wizard Signal's Social tab
+(wizard-signal#22). Following holds who you follow per network and this app's provider keys (SocialData, Apify,
+YouTube Data API, Jev); MCP at `POST /mcp` offers `social_rules_get` / `social_rules_set`; `/api/switches` lists no
+switches (on for everyone). Data: `/data` (`social-feed.sqlite`, `keys.json`, `receipts/`, `social-agent.key`).
+
+- Tests: `cd feed && SOCIAL_TEST_SCRATCH=$TMPDIR python3 -m unittest test_socialfeed` (synthetic providers only).
+- Run it like a box with fake providers: `python3 feed/qa_fake_server.py --port 19707` and the `SOCIAL_*` variables in
+  `feed/qa_fake_social.py`, then `SOCIAL_DATA=<scratch> SOCIAL_PORT=<port> python3 feed/server.py` and open
+  `http://127.0.0.1:<port>/wizard-social/`. `python3 feed/qa_fake_social.py --write <dir>` writes sample downloads.
+- Moving an old Signal Social tab over: `feed/move_from_signal.py` (skill/SKILL.md).
+
 ## Install with your agent
 
 Read [the agent installation instructions](docs/INSTALL.md). Repository access is currently private. Releases contain a signed, versioned bundle and installation/update tools; use a tagged release, not an unattended pull of a moving branch.

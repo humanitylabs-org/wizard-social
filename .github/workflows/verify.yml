@@ -17,3 +17,6 @@ jobs:
       - run: npm test
       - run: node test/network.mjs
       - run: npm audit --omit=dev
+      - name: Wizard app feed (wizard-social#7), standard library only like a box
+        working-directory: feed
+        run: SOCIAL_TEST_SCRATCH=$RUNNER_TEMP python3 -W ignore -m unittest test_socialfeed

@@ -1,0 +1,247 @@
+"""Synthetic social providers for the Social tab (wizard-signal#22). Never real accounts.
+
+Served by qa_fake_server.py. Point Wizard Social at it with:
+  SOCIAL_YOUTUBE_WEB_BASE=http://<host>:<port>        YouTube channel pages and /feeds/videos.xml
+  SOCIAL_REDDIT_BASE=http://<host>:<port>             /r/<a+b>/new/.rss
+  SOCIAL_BSKY_BASE=http://<host>:<port>               /xrpc/app.bsky.graph.getFollows, app.bsky.feed.getAuthorFeed
+  SOCIAL_MASTODON_BASE=http://<host>:<port>           /api/v1/accounts/...
+  SOCIAL_APIFY_BASE=http://<host>:<port>  + APIFY_TOKEN=fixture   Instagram and TikTok
+  SOCIAL_SOCIALDATA_SEARCH=http://<host>:<port>/twitter/search + SOCIALDATA_API_KEY=fixture   X
+  WIZARD_GRANTS_FILE=<file from --grants>              the Google app's /consumer/v1 (YouTube subscriptions)
+Every account posts a few synthetic posts; one post per X and Instagram account is about crypto, so a rule like
+"no posts about crypto" has something to leave out.
+
+`python3 qa_fake_social.py --write <dir>` writes sample data-download files there: instagram-download.zip
+(connections/followers_and_following/following.json, 3 accounts), tiktok-user_data.json (3), x-archive.zip
+(data/following.js, 2 account ids) and handles.txt (3 X handles). Add `--grants http://<host>:<port>` to also write
+google-grants.json, an App Manager grants file whose wizard-google endpoint is this fake: the first YouTube import from
+Google answers grant_required, the app's access request stands in for the owner's Allow tap, and the next import reads
+the 2 fixture channels.
+"""
+import datetime as dt
+import io
+import json
+import re
+import zipfile
+from urllib.parse import parse_qs, urlsplit
+
+IG_ACCOUNTS = ['fixture_ig_anna', 'fixture_ig_ben', 'fixture_ig_cleo']
+TT_ACCOUNTS = ['fixture_tt_dan', 'fixture_tt_eve', 'fixture_tt_fin']
+X_IDS = {'1000000001': 'fixture_x_gus', '1000000002': 'fixture_x_hal'}
+YT = {'@fixturechan': 'UCfixture000000000000001', '@fixturetwo': 'UCfixture000000000000002'}
+SHORT_IDS = {'UCfixture000000000000001': ['fxShort0001', 'fxShort0002', 'fxShort0003']}
+BSKY_FOLLOWS = ['fixture-iris.bsky.social', 'fixture-jon.bsky.social']
+MASTO_FOLLOWS = ['kim@fixture.social', 'lou@fixture.social']
+CALLS = []
+GOOGLE = {'allowed': False, 'requests': []}
+GOOGLE_GRANT = 'fixture-google-grant'
+
+
+def _now(minutes=0):
+    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes)).replace(microsecond=0)
+
+
+def _iso(minutes=0):
+    return _now(minutes).isoformat().replace('+00:00', 'Z')
+
+
+def _send(h, code, body, ctype='application/json'):
+    raw = body if isinstance(body, bytes) else (json.dumps(body) if not isinstance(body, str) else body).encode()
+    h.send_response(code)
+    h.send_header('Content-Type', ctype)
+    h.send_header('Content-Length', str(len(raw)))
+    h.end_headers()
+    h.wfile.write(raw)
+    return True
+
+
+def _num(s):
+    return sum(ord(c) for c in s)
+
+
+def x_posts(handles):
+    out = []
+    for h in handles:
+        for i, text in enumerate([f'{h} shares a concrete build log, step {_num(h) % 9}.',
+                                  f'{h}: crypto prices again, buy the dip on this token.',
+                                  f'{h} posted a photo from the trail.']):
+            rid = str(10 ** 17 + _num(h) * 1000 + i)
+            out.append({'id_str': rid, 'full_text': text, 'user': {'screen_name': h, 'name': h.replace('_', ' ').title()},
+                        'tweet_created_at': _iso(30 * i + _num(h) % 20 + 1), 'lang': 'en'})
+    return out
+
+
+def handle_get(h):
+    u = urlsplit(h.path)
+    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    path = u.path
+    if path.startswith('/v2/'):
+        return handle_apify_get(h, path)
+    if path.startswith('/twitter/user/'):
+        uid = path.rsplit('/', 1)[-1]
+        name = X_IDS.get(uid)
+        CALLS.append(path)
+        return _send(h, 200 if name else 404, {'id_str': uid, 'screen_name': name, 'name': (name or '').title()} if name else {'message': 'not found'})
+    if path.startswith('/@') and path[1:].lower() in YT:
+        return _send(h, 200, f'<html><script>var ytInitialData={{"metadata":{{"channelMetadataRenderer":{{"externalId":"{YT[path[1:].lower()]}"}}}}}}</script></html>', 'text/html')
+    if path == '/feeds/videos.xml':
+        CALLS.append(path + '?' + u.query)
+        cid = q.get('channel_id') or ('UC' + q['playlist_id'][4:] if q.get('playlist_id', '').startswith('UUSH') else '')
+        if cid not in YT.values():
+            return _send(h, 404, b'', 'text/html')
+        shorts = SHORT_IDS.get(cid, [])
+        vids = shorts if q.get('playlist_id') else shorts + [f'fxVideo0{cid[-2:]}{i}' for i in range(2)]
+        entries = ''.join(f'''<entry><id>yt:video:{v}</id><yt:videoId>{v}</yt:videoId><yt:channelId>{cid}</yt:channelId><title>Fixture video {v}</title>
+<link rel="alternate" href="https://www.youtube.com/watch?v={v}"/><author><name>Fixture Channel {cid[-1]}</name></author><published>{_iso(45 * n + 5)}</published>
+<media:group><media:title>Fixture video {v}</media:title><media:thumbnail url="https://i.ytimg.com/vi/{v}/hqdefault.jpg" width="480" height="360"/><media:description>A synthetic fixture video.</media:description></media:group></entry>'''
+                          for n, v in enumerate(vids))
+        return _send(h, 200, f'<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">{entries}</feed>', 'application/atom+xml')
+    m = re.fullmatch(r'/r/([A-Za-z0-9_+]+)/new/\.rss', path)
+    if m:
+        CALLS.append(path)
+        entries = ''
+        for n, sub in enumerate(m[1].split('+')):
+            for i in range(2):
+                pid = f'fx{n}{i}{sub[:3].lower()}'
+                entries += f'''<entry><author><name>/u/fixture_user{i}</name></author><category term="{sub}"/><content type="html">&lt;p&gt;Synthetic post {i} in r/{sub}.&lt;/p&gt;</content>
+<id>t3_{pid}</id><link href="https://www.reddit.com/r/{sub}/comments/{pid}/fixture_post_{i}/"/><updated>{_iso(20 * i + n + 2)}</updated><published>{_iso(20 * i + n + 2)}</published><title>Fixture thread {i} in r/{sub}</title></entry>'''
+        return _send(h, 200, f'<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>', 'application/atom+xml')
+    if path == '/xrpc/app.bsky.graph.getFollows':
+        return _send(h, 200, {'follows': [{'did': f'did:plc:{"fixture" + str(i):0<24}'[:32], 'handle': f, 'displayName': f.split('.')[0].title()} for i, f in enumerate(BSKY_FOLLOWS)]})
+    if path == '/xrpc/app.bsky.feed.getAuthorFeed':
+        actor = q.get('actor', '')
+        handle = next((f for i, f in enumerate(BSKY_FOLLOWS) if actor in (f, f'did:plc:{"fixture" + str(i):0<24}'[:32])), actor)
+        feed = [{'post': {'uri': f'at://{actor}/app.bsky.feed.post/3fx{_num(handle) % 97}{i}', 'author': {'handle': handle, 'displayName': handle.split('.')[0].title()},
+                          'record': {'text': f'Synthetic Bluesky post {i} by {handle}.', 'createdAt': _iso(25 * i + 3)}}} for i in range(2)]
+        return _send(h, 200, {'feed': feed})
+    if path == '/api/v1/accounts/lookup':
+        acct = q.get('acct', '')
+        return _send(h, 200, {'id': str(_num(acct)), 'acct': acct, 'display_name': acct.title()})
+    m = re.fullmatch(r'/api/v1/accounts/(\d+)/(following|statuses)', path)
+    if m:
+        if m[2] == 'following':
+            return _send(h, 200, [{'id': str(_num(a)), 'acct': a, 'display_name': a.split('@')[0].title(), 'url': f'https://fixture.social/@{a.split("@")[0]}'} for a in MASTO_FOLLOWS])
+        return _send(h, 200, [{'id': f'{m[1]}{i}', 'created_at': _iso(35 * i + 4), 'content': f'<p>Synthetic Mastodon post {i}.</p>', 'visibility': 'public',
+                               'url': f'https://fixture.social/@x/{m[1]}{i}', 'account': {'display_name': 'Fixture'}, 'media_attachments': []} for i in range(2)])
+    return False
+
+
+DATASETS = {}
+
+
+def apify_items(actor, body):
+    out = []
+    if actor == 'apify~instagram-scraper':
+        for url in body.get('directUrls', []):
+            owner = url.rstrip('/').rsplit('/', 1)[-1]
+            for i, (cap, kind) in enumerate([(f'{owner} at the beach', 'Image'), (f'{owner} on crypto: my token went up', 'Image'), (f'{owner} reel', 'Video')]):
+                code = f'FX{owner[-4:]}{i}'
+                out.append({'shortCode': code, 'url': f'https://www.instagram.com/p/{code}/', 'caption': cap, 'type': kind, 'ownerUsername': owner,
+                            'timestamp': _iso(40 * i + 6), 'displayUrl': f'https://picsum.photos/seed/{code}/600/600',
+                            **({'productType': 'clips', 'videoUrl': f'https://example.com/{code}.mp4'} if kind == 'Video' else {})})
+    elif actor == 'clockworks~tiktok-scraper':
+        for p in body.get('profiles', []):
+            for i in range(2):
+                vid = str(7300000000000000000 + _num(p) * 10 + i)
+                out.append({'id': vid, 'text': f'{p} dance number {i}', 'webVideoUrl': f'https://www.tiktok.com/@{p}/video/{vid}', 'createTimeISO': _iso(50 * i + 7),
+                            'authorMeta': {'name': p, 'nickName': p.title()}, 'videoMeta': {'coverUrl': f'https://picsum.photos/seed/{vid}/360/640', 'height': 1024, 'width': 576}})
+    return out
+
+
+def handle_apify_get(h, path):
+    if not h.headers.get('Authorization', '').startswith('Bearer '):
+        return _send(h, 401, {'error': {'message': 'token required'}})
+    m = re.fullmatch(r'/v2/datasets/([^/]+)/items', path)
+    if m:
+        return _send(h, 200, DATASETS.get(m[1], []))
+    m = re.fullmatch(r'/v2/actor-runs/([^/]+)', path)
+    if m and m[1] in DATASETS:
+        return _send(h, 200, {'data': {'id': m[1], 'status': 'SUCCEEDED', 'defaultDatasetId': m[1], 'usageTotalUsd': round(len(DATASETS[m[1]]) * 0.0023, 4)}})
+    return _send(h, 404, {'error': 'unknown'})
+
+
+def handle_google(h, path, body):
+    """The Google app's typed app API: youtube.subscriptions for a caller holding the fixture grant."""
+    if h.headers.get('X-Wizard-Grant') != GOOGLE_GRANT:
+        return _send(h, 401, {'error': {'code': 'caller_unknown', 'message': 'Send X-Wizard-Grant.'}})
+    if path == '/consumer/v1/request':
+        GOOGLE['requests'].append(body)
+        GOOGLE['allowed'] = True  # stands in for the owner's Allow tap in the Google app
+        return _send(h, 201, {'request': {'id': 'rq1', 'status': 'pending', 'operations': body.get('operations')}})
+    if body.get('operation') != 'youtube.subscriptions':
+        return _send(h, 400, {'error': {'code': 'unknown_operation', 'message': 'Unknown operation.'}})
+    if not GOOGLE['allowed']:
+        return _send(h, 403, {'error': {'code': 'grant_required', 'message': 'The owner has not allowed this yet.'}})
+    return _send(h, 200, {'account': 'fixture@example.com', 'complete': True,
+                          'channels': [{'id': cid, 'title': 'FAKE ' + handle[1:]} for handle, cid in YT.items()]})
+
+
+def handle_post(h, body):
+    """Apify's run API: POST /v2/acts/<actor>/runs (Bearer token) answers a finished run; its items at /v2/datasets."""
+    u = urlsplit(h.path)
+    if u.path in ('/consumer/v1/call', '/consumer/v1/request'):
+        return handle_google(h, u.path, body) or True
+    m = re.fullmatch(r'/v2/acts/([^/]+)/runs', u.path)
+    if not m:
+        return False
+    CALLS.append(u.path + '?' + u.query)
+    if not h.headers.get('Authorization', '').startswith('Bearer '):
+        return _send(h, 401, {'error': {'message': 'token required'}})
+    if 'maxTotalChargeUsd=' not in u.query:
+        return _send(h, 400, {'error': {'message': 'fixture: every run must carry a charge cap'}})
+    items = apify_items(m[1], body)
+    rid = f'run{len(DATASETS) + 1}'
+    DATASETS[rid] = items
+    return _send(h, 201, {'data': {'id': rid, 'status': 'SUCCEEDED', 'defaultDatasetId': rid, 'usageTotalUsd': round(len(items) * 0.0023, 4)}})
+
+
+def jev_rule_answer(question, text):
+    """The fake Jev's judgment of a feed rule: "no posts about <thing>" / "less <thing>" leaves out posts that mention it."""
+    rules = re.search(r'rules for their social feed: "(.*?)"\. Should', question.get('instructions', ''), re.S)
+    if not rules:
+        return None
+    low = text.lower()
+    for word in re.findall(r'(?:no (?:posts? )?(?:about )?|less |without )([a-z]+)', rules[1].lower()):
+        if word and word in low:
+            return 0.1
+    return 0.9
+
+
+def grants(path, base):
+    """An App Manager grants file (layer 2) giving Wizard Social this fake as its wizard-google provider."""
+    doc = {'outgoing': {'wizard-google': GOOGLE_GRANT}, 'incoming': [], 'provider_endpoints': {'wizard-google': base.rstrip('/')}}
+    open(path, 'w').write(json.dumps(doc))
+    return path
+
+
+def samples(folder, google_base=None):
+    import os
+    if google_base:
+        grants(os.path.join(folder, 'google-grants.json'), google_base)
+    os.makedirs(folder, exist_ok=True)
+    following = {'relationships_following': [{'title': '', 'media_list_data': [], 'string_list_data': [
+        {'href': f'https://www.instagram.com/{a}', 'value': a, 'timestamp': 1700000000 + i}]} for i, a in enumerate(IG_ACCOUNTS)]}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('connections/followers_and_following/following.json', json.dumps(following))
+        z.writestr('connections/followers_and_following/followers_1.json', json.dumps([{'string_list_data': [{'value': 'someone_who_follows_me'}]}]))
+        z.writestr('personal_information/personal_information.json', '{}')
+    open(os.path.join(folder, 'instagram-download.zip'), 'wb').write(buf.getvalue())
+    tiktok = {'Profile And Settings': {'Following': {'Following': [{'Date': '2026-01-01 10:00:00', 'UserName': a} for a in TT_ACCOUNTS]}}}
+    open(os.path.join(folder, 'tiktok-user_data.json'), 'w').write(json.dumps(tiktok))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('data/following.js', 'window.YTD.following.part0 = ' + json.dumps(
+            [{'following': {'accountId': k, 'userLink': f'https://twitter.com/intent/user?user_id={k}'}} for k in X_IDS]))
+    open(os.path.join(folder, 'x-archive.zip'), 'wb').write(buf.getvalue())
+    open(os.path.join(folder, 'handles.txt'), 'w').write('@fixture_x_one\nhttps://x.com/fixture_x_two\nfixture_x_three\n')
+    return sorted(os.listdir(folder))
+
+
+if __name__ == '__main__':
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--write', required=True)
+    ap.add_argument('--grants', help='base URL of this fake, to also write google-grants.json')
+    a = ap.parse_args()
+    print(samples(a.write, a.grants))

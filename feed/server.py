@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Wizard Social as a Wizard app (humanitylabs-org/wizard-social#7).
+
+Opens on the network switcher and the agent-ranked feed (moved here from Wizard Signal's Social tab, wizard-signal#22):
+who you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon, and the people you follow on the
+invite-only Wizard Social network. Its own settings hold the provider keys; its MCP endpoint offers the agent
+`social_rules_get` / `social_rules_set`. Standard library only (httplite.py stands in for requests), so it runs on the
+stock Python image. Everything lives in this app's own data folder (`/data`).
+"""
+import json
+import mimetypes
+import os
+import sys
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+try:
+    import requests  # noqa: F401
+except ImportError:  # the stock Python image of an installed Wizard
+    import httplite
+    sys.modules['requests'] = httplite
+import socialfeed  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent
+DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
+VERSION = '0.4.0'
+BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
+PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
+BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
+STOP = threading.Event()
+STATIC = {'index.html', 'app.js', 'social.js', 'feed.css', 'wizard-tokens.css', 'wizard-ui.css', 'standalone-tokens.css', 'boot.js',
+          'wizard-sheet.js', 'icon-192.png', 'icon-512.png'}
+
+# ----- provider keys: the install form's values, replaced by what the owner saves in Following > Keys -----
+KEYS = {
+    'SOCIALDATA_API_KEY': 'SocialData API key (X)',
+    'APIFY_TOKEN': 'Apify token (Instagram, TikTok)',
+    'YOUTUBE_API_KEY': 'YouTube Data API key',
+    'TYPESAFE_API_KEY': 'Jev (Typesafe) key (ranks posts by your rules)',
+}
+INSTALLED = {k: os.environ.get(k, '') for k in KEYS}  # from the install form (App Manager app.env)
+KEY_LOCK = threading.Lock()
+
+
+def _csv(name):
+    return {x.strip().lower() for x in os.environ.get(name, '').split(',') if x.strip()}
+
+
+def trusted_hosts():
+    return _csv('WIZARD_TRUSTED_HOSTS') | {f'127.0.0.1:{PORT}', f'localhost:{PORT}'}
+
+
+def trusted_origins():
+    return _csv('WIZARD_TRUSTED_ORIGINS') | {'https://' + h for h in _csv('WIZARD_TRUSTED_HOSTS')} | \
+        {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}
+
+
+def stamp():
+    return socialfeed.stamp()
+
+
+def keys_file():
+    return DATA / 'keys.json'
+
+
+def saved_keys():
+    try:
+        d = json.loads(keys_file().read_text())
+        return {k: v for k, v in d.items() if k in KEYS and isinstance(v, str)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def apply_keys():
+    """os.environ is what the feed reads: a saved key wins, else the install form's value."""
+    saved = saved_keys()
+    for k in KEYS:
+        v = saved.get(k) or INSTALLED.get(k) or ''
+        if v:
+            os.environ[k] = v
+        else:
+            os.environ.pop(k, None)
+
+
+def save_keys(changes):
+    """Set (non-empty) or clear ('') saved keys. Values are never sent back to the page."""
+    if not isinstance(changes, dict) or not changes or set(changes) - set(KEYS):
+        raise ValueError('Unknown key')
+    with KEY_LOCK:
+        saved = saved_keys()
+        for k, v in changes.items():
+            if not isinstance(v, str) or len(v) > 400 or any(ch.isspace() for ch in v.strip()):
+                raise ValueError(f'{KEYS[k]}: paste the key as one line')
+            if v.strip():
+                saved[k] = v.strip()
+            else:
+                saved.pop(k, None)
+        tmp = keys_file().with_suffix('.tmp')
+        tmp.write_text(json.dumps(saved))
+        os.chmod(tmp, 0o600)
+        tmp.replace(keys_file())
+        apply_keys()
+    return keys_status()
+
+
+def keys_status():
+    saved = saved_keys()
+    return {'keys': [{'id': k, 'label': label, 'set': bool(os.environ.get(k)),
+                      'from': 'settings' if saved.get(k) else ('install' if INSTALLED.get(k) else '')} for k, label in KEYS.items()],
+            'google': bool(socialfeed.google_link()[0])}
+
+
+# ----- what socialfeed.py asks its host for -----
+def lab():
+    import providers
+    return providers.load()
+
+
+def receipt(provider, key, data):
+    import re
+    name = re.sub('[^a-zA-Z0-9._-]', '_', key)[:100]
+    (DATA / 'receipts').mkdir(exist_ok=True)
+    (DATA / 'receipts' / f'{provider}-{name}.json').write_text(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def wizard_social():
+    """The invite-only network, read with this app's own agent key once the owner has signed in here (network.py)."""
+    try:
+        import network
+        return network.connected(sys.modules[__name__])
+    except ImportError:
+        return False
+
+
+def init():
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / 'receipts').mkdir(exist_ok=True)
+    socialfeed.init(DATA)
+    apply_keys()
+
+
+def feed_loop():
+    """Fetches each followed network when it is due (every 2 h by default). Its own thread: an Apify run takes minutes."""
+    while not STOP.is_set():
+        apply_keys()  # keys saved by the page, or moved in from Signal by move_from_signal.py
+        portal = wizard_social()
+        if portal:
+            socialfeed.wizard_social_follows(DATA, sys.modules[__name__])
+        socialfeed.tick(DATA, sys.modules[__name__], portal)
+        STOP.wait(30)
+
+
+def last_view():
+    """The network the switcher showed last, kept on the box so it is remembered on every device and in a
+    sandboxed app window (which may refuse browser storage)."""
+    with socialfeed.db(DATA) as c:
+        v = socialfeed.get(c, 'view', 'all')
+    return v if v == 'all' or v in socialfeed.NETWORKS else 'all'
+
+
+def remember_view(network):
+    if network != 'all' and network not in socialfeed.NETWORKS:
+        raise ValueError('Unknown network')
+    with socialfeed.db(DATA) as c:
+        socialfeed.put(c, 'view', network)
+    return network
+
+
+# ----- MCP: the owner's agent reads and sets the feed rules -----
+MCP_TOOLS = [
+    {'name': 'social_rules_get', 'description': "The owner's plain-language rules for their Wizard Social feed: one text for All and one per network "
+                                                '(youtube, instagram, tiktok, x, reddit, bluesky, mastodon, wizard-social).',
+     'inputSchema': {'type': 'object', 'properties': {}}},
+    {'name': 'social_rules_set', 'description': 'Set the Wizard Social feed rules for one network, or "all" for every network, when the owner asks '
+                                                '(for example "show me less crypto on X"). Replaces that network\'s rules text; send the whole new text. '
+                                                'Jev then re-ranks the feed against it and posts the rules leave out are listed under Filtered out.',
+     'inputSchema': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': ['all', *socialfeed.ORDER]},
+                                                      'rules': {'type': 'string', 'maxLength': socialfeed.MAX_RULES}},
+                     'required': ['network', 'rules']}},
+]
+
+
+def mcp_call(name, args):
+    if name == 'social_rules_get':
+        return socialfeed.rules_get(DATA)
+    if name == 'social_rules_set':
+        if not isinstance(args.get('network'), str) or not isinstance(args.get('rules'), str):
+            raise ValueError('Send network and rules')
+        out = socialfeed.rules_set(DATA, args['network'], args['rules'])
+        socialfeed.rank_soon(DATA, sys.modules[__name__])
+        return dict(out, changed=args['network'], note='Saved. Wizard Social re-ranks the feed against the new rules now.')
+    raise KeyError(name)
+
+
+def mcp(msg):
+    if not isinstance(msg, dict) or 'id' not in msg:
+        return None
+    m, i, params = msg.get('method'), msg.get('id'), msg.get('params') or {}
+    if m == 'initialize':
+        return {'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}},
+                                                      'serverInfo': {'name': 'wizard-social', 'version': VERSION}}}
+    if m == 'ping':
+        return {'jsonrpc': '2.0', 'id': i, 'result': {}}
+    if m == 'tools/list':
+        return {'jsonrpc': '2.0', 'id': i, 'result': {'tools': MCP_TOOLS}}
+    if m == 'tools/call':
+        try:
+            value = mcp_call(params.get('name'), params.get('arguments') or {})
+        except KeyError:
+            return {'jsonrpc': '2.0', 'id': i, 'error': {'code': -32602, 'message': 'Unknown tool.'}}
+        except ValueError as e:
+            return {'jsonrpc': '2.0', 'id': i, 'result': {'content': [{'type': 'text', 'text': str(e)}], 'isError': True}}
+        return {'jsonrpc': '2.0', 'id': i, 'result': {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False)}],
+                                                      'structuredContent': value, 'isError': False}}
+    return {'jsonrpc': '2.0', 'id': i, 'error': {'code': -32601, 'message': 'Unknown method.'}}
+
+
+def switches():
+    """wizard.app-switches/1: the feed is on for everyone (wizard-social#7), so there is nothing to switch."""
+    return {'contract': 'wizard.app-switches/1', 'app': 'wizard-social', 'switches': []}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, code, data, ctype='application/json', headers=None):
+        raw = json.dumps(data).encode() if ctype == 'application/json' else data
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(raw)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Robots-Tag', 'noindex, nofollow')
+        self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; "
+                         "media-src 'self' https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://www.tiktok.com; "
+                         "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            try:
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def route(self):
+        p = urlsplit(self.path)
+        path = p.path
+        if BASE and path == BASE:
+            return '', p.query
+        if BASE and path.startswith(BASE + '/'):
+            path = path[len(BASE):]
+        return path, p.query
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path, q = self.route()
+        if path == '':
+            return self.send(308, b'', 'text/plain', {'Location': BASE + '/'})
+        if path == '/healthz':
+            return self.send(200, {'ok': True, 'app': 'wizard-social', 'version': VERSION})
+        if path == '/api/switches':
+            return self.send(200, switches())
+        if path == '/api/settings':
+            return self.send(200, keys_status())
+        if path.startswith('/api/social-feed'):
+            query = parse_qs(q)
+
+            def one(k, d=''):
+                return (query.get(k) or [d])[0]
+            try:
+                if path == '/api/social-feed':
+                    network = one('network') or last_view()
+                    return self.send(200, dict(socialfeed.feed(DATA, network, wizard_social()), on=True,
+                                               rules_all=socialfeed.rules_get(DATA)['rules']))
+                if path == '/api/social-feed/accounts':
+                    return self.send(200, {'network': one('network'), 'accounts': socialfeed.accounts(DATA, one('network'))})
+            except ValueError as e:
+                return self.send(400, {'error': str(e)})
+            return self.send(404, {'error': 'Not found'})
+        name = 'index.html' if path == '/' else path.lstrip('/')
+        if name not in STATIC:
+            return self.send(404, {'error': 'Not found'})
+        file = ROOT / 'static' / name
+        if not file.exists():
+            return self.send(404, {'error': 'Not found'})
+        return self.send(200, file.read_bytes(), mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
+
+    def do_POST(self):
+        origin, host = self.headers.get('Origin'), self.headers.get('Host', '')
+        path = self.route()[0]
+        if path == '/mcp':
+            # The owner's agent through the Wizard gateway: any Host, but never a browser page of another origin.
+            if (origin and origin.lower() not in trusted_origins()) or self.headers.get('Sec-Fetch-Site') == 'cross-site':
+                return self.send(403, {'error': 'Origin not allowed'})
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 65536:
+                    raise ValueError
+                out = mcp(json.loads(self.rfile.read(length)))
+            except ValueError:
+                return self.send(400, {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'Parse error.'}})
+            return self.send(202, b'', 'text/plain') if out is None else self.send(200, out)
+        if host.lower() not in trusted_hosts() or (origin and origin.lower() not in trusted_origins()) or \
+                self.headers.get('Sec-Fetch-Site') == 'cross-site':
+            return self.send(403, {'error': 'Origin not allowed'})
+        if path == '/api/social-feed/upload':
+            return self.upload()
+        if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+            return self.send(415, {'error': 'JSON required'})
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 16384:
+                raise ValueError('Invalid request size')
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError('JSON object required')
+            if path == '/api/switches':
+                if self.headers.get('X-Wizard-Switch') != '1':
+                    return self.send(403, {'error': 'X-Wizard-Switch: 1 required'})
+                return self.send(404, {'error': 'Unknown switch'})
+            if path == '/api/settings':
+                return self.send(200, save_keys(data.get('keys')))
+            me, net = sys.modules[__name__], data.get('network', '')
+            if path == '/api/social-feed/view':
+                return self.send(200, {'network': remember_view(net)})
+            if path == '/api/social-feed/import':
+                if set(data) - {'network', 'text', 'handle', 'google'}:
+                    raise ValueError('Unknown field')
+                return self.send(200, socialfeed.import_follows(DATA, net, text=data.get('text'), handle=data.get('handle'),
+                                                                google=data.get('google') is True))
+            if path == '/api/social-feed/account':
+                return self.send(200, socialfeed.set_account(DATA, net, data.get('account'), data.get('enabled')))
+            if path == '/api/social-feed/interval':
+                return self.send(200, socialfeed.set_interval(DATA, net, data.get('interval_seconds')))
+            if path == '/api/social-feed/rules':
+                out = socialfeed.rules_set(DATA, net, data.get('rules'))
+                socialfeed.rank_soon(DATA, me)
+                return self.send(200, out)
+            if path == '/api/social-feed/fetch':
+                threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, net or None, wizard_social()),
+                                 name='social-fetch', daemon=True).start()
+                return self.send(202, {'ok': True})
+            return self.send(404, {'error': 'Not found'})
+        except (ValueError, TypeError) as e:
+            return self.send(400, {'error': str(e)[:180]})
+        except Exception:  # noqa: BLE001 - never a stack trace to the page
+            return self.send(500, {'error': 'Could not save. Please retry.'})
+
+    def upload(self):
+        """A platform's data download (zip, or the following file inside it). Raw bytes, larger than JSON writes."""
+        query = parse_qs(urlsplit(self.path).query)
+        net, name = (query.get('network') or [''])[0], (query.get('name') or [''])[0][:200]
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= UPLOAD_MAX:
+                raise ValueError(f'Upload a file up to {UPLOAD_MAX // 1_000_000} MB (in Instagram and TikTok, ask for followers and following only)')
+            tmp = DATA / f'social-upload-{uuid.uuid4().hex[:8]}.tmp'
+            try:
+                with open(tmp, 'wb') as f:
+                    left = length
+                    while left > 0:
+                        chunk = self.rfile.read(min(left, 1 << 20))
+                        if not chunk:
+                            raise ValueError('The upload stopped before the end. Please retry.')
+                        f.write(chunk)
+                        left -= len(chunk)
+                return self.send(200, socialfeed.import_follows(DATA, net, upload=tmp, filename=name))
+            finally:
+                tmp.unlink(missing_ok=True)
+        except ValueError as e:
+            return self.send(400, {'error': str(e)[:300]})
+        except Exception:  # noqa: BLE001
+            return self.send(500, {'error': 'Could not read that file. Please retry.'})
+
+
+UPLOAD_MAX = 150_000_000
+
+if __name__ == '__main__':
+    import fcntl
+    DATA.mkdir(parents=True, exist_ok=True)
+    runtime_lock = open(DATA / 'runtime.lock', 'a')
+    fcntl.flock(runtime_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    init()
+    threading.Thread(target=feed_loop, name='social-feed', daemon=True).start()
+    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
