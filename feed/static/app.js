@@ -31,8 +31,11 @@ function networkPanel(){if(!net)return `<section class="wz-sec"><p class="social
 async function loadNetwork(){try{net=await api('network?check=1',undefined,{timeout:30000})}catch(e){toast(e.message);net={portal:''}}if(route==='network')render()}
 async function connectPortal(f){const portal=String(new FormData(f).get('portal')||'').trim();if(!portal)return toast('Enter your portal address');toast('Asking your portal…');net=await api('network',{portal},{timeout:40000});render()}
 function render(){
-  $('#app').innerHTML=`<div class="wz-app"><header class="wz-head"><h1>Wizard Social</h1></header>${tabs()}<main class="wz-scroll" id="content">${route==='feed'?'<div class="social-host"></div>':route==='network'?networkPanel():'<section class="wz-sec social-following-host"></section>'+keysPanel()}</main></div>`;
-  bind();if(route==='feed')SocialUI.open($('.social-host'));else if(route==='network'){SocialUI.close();if(!net)loadNetwork()}else{SocialUI.close();SocialUI.sources($('.social-following-host'));if(!keys)loadKeys()}}
+  const connect=route==='following'&&ConnectUI.on; // wizard-social#11: Following opens on the Connect screen, today's list under its fold
+  $('#app').innerHTML=`<div class="wz-app"><header class="wz-head"><h1>Wizard Social</h1></header>${tabs()}<main class="wz-scroll" id="content">${route==='feed'?'<div class="social-host"></div>':route==='network'?networkPanel():connect?'<section class="wz-sec social-connect-host"></section>':'<section class="wz-sec social-following-host"></section>'+keysPanel()}</main></div>`;
+  bind();if(route==='feed')SocialUI.open($('.social-host'));else if(route==='network'){SocialUI.close();if(!net)loadNetwork()}else if(connect){SocialUI.close();ConnectUI.paint($('.social-connect-host'),{keys:window.ConnectKeys,feed:()=>navigate('feed')})}else{SocialUI.close();SocialUI.sources($('.social-following-host'));if(!keys)loadKeys()}}
+// The keys inside the Connect screen's "More ways and settings" fold.
+window.ConnectKeys=el=>{const show=()=>{if(!el.isConnected)return;el.innerHTML=keysPanel();const f=el.querySelector('form[data-form="keys"]');if(f)f.onsubmit=e=>{e.preventDefault();saveKeys(f).catch(err=>toast(err.message))};el.querySelectorAll('[data-action]').forEach(b=>b.onclick=e=>{e.preventDefault();act(b.dataset.action,b.dataset.id).catch(err=>toast(err.message))})};if(keys)show();else loadKeys().then(show)}
 async function loadKeys(){try{keys=await api('settings')}catch(e){toast(e.message);keys={keys:[],google:false}}if(route==='following'){const el=$('.social-keys');if(el){el.outerHTML=keysPanel();bind()}}}
 function bind(){$$('#app [data-action]').forEach(el=>el.onclick=e=>{e.preventDefault();act(el.dataset.action,el.dataset.id,el).catch(err=>toast(err.message))});
   const f=$('form[data-form="keys"]');if(f)f.onsubmit=e=>{e.preventDefault();saveKeys(f).catch(err=>toast(err.message))};
@@ -52,4 +55,4 @@ const hashOf=r=>r==='feed'?'#social':'#'+r;
 function fromHash(){const [r,n]=location.hash.slice(1).split('/');route=r==='following'||r==='network'?r:'feed';if(route==='feed'&&n)SocialUI.setNetwork(n)}
 addEventListener('popstate',e=>{SocialUI.closeOverlay();const before=route;const r=e.state?.route;if(r&&ROUTES[r])route=r;else fromHash();if(route!==before)render()});
 try{if(window.WizardApp?.version===1){WizardApp.ready({name:'wizard-social'});WizardApp.back.useHistory({isRoot:()=>route==='feed'})}}catch{}
-fromHash();history.replaceState({route},'',location.hash||hashOf(route));render();
+fromHash();history.replaceState({route},'',location.hash||hashOf(route));ConnectUI.load().finally(render);

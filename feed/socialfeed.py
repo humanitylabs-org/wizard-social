@@ -656,13 +656,18 @@ GOOGLE_OP = 'youtube.subscriptions'
 
 def google_link():
     """(base url, grant) for the Google app from the App Manager's grants file (`uses: [wizard-google]`), else (None, None)."""
+    return app_link(GOOGLE_APP)
+
+
+def app_link(app):
+    """(base url, grant) for another app this one `uses:`, from the App Manager's grants file, else (None, None)."""
     try:
         doc = json.loads(Path(os.environ.get('WIZARD_GRANTS_FILE', '/wizard/grants.json')).read_bytes()[:256 * 1024])
     except (OSError, ValueError):
         return None, None
     doc = doc if isinstance(doc, dict) else {}
-    grant = (doc.get('outgoing') or {}).get(GOOGLE_APP) if isinstance(doc.get('outgoing'), dict) else None
-    end = (doc.get('provider_endpoints') or {}).get(GOOGLE_APP) if isinstance(doc.get('provider_endpoints'), dict) else None
+    grant = (doc.get('outgoing') or {}).get(app) if isinstance(doc.get('outgoing'), dict) else None
+    end = (doc.get('provider_endpoints') or {}).get(app) if isinstance(doc.get('provider_endpoints'), dict) else None
     if isinstance(grant, str) and grant and isinstance(end, str) and urlsplit(end).scheme in ('http', 'https'):
         return end.rstrip('/'), grant
     return None, None

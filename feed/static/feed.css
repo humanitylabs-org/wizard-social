@@ -97,3 +97,18 @@ body.social-viewer-open { overflow: hidden; }
 /* toast: one line above the content, for confirmations */
 .social-toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + var(--wz-space-4)); z-index: 60; max-width: calc(100% - 2 * var(--wz-space-4)); padding: var(--wz-space-2) var(--wz-space-4); border-radius: var(--r-pill); color: var(--ink); background: var(--wz-panel); border: 1px solid var(--line-2); transform: translate(-50%, 200%); transition: transform var(--wz-motion-medium, 200ms) var(--ease); pointer-events: none; font-size: var(--wz-text-sm); }
 .social-toast.show { transform: translate(-50%, 0); }
+
+/* Connect your networks (wizard-social#11, switch connect-screen): one tile per network, today's controls under the fold */
+.social-connect { display: flex; flex-direction: column; gap: var(--wz-space-3); padding: var(--wz-space-3) var(--wz-gutter, 12px); }
+.social-connect-tiles { display: grid; gap: var(--wz-space-2); grid-template-columns: 1fr; }
+@container wz-app (min-width: 600px) { .social-connect-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.social-connect-tile { display: flex; align-items: center; gap: var(--wz-space-3); min-height: var(--wz-target, 44px); padding: var(--wz-space-3) var(--wz-space-4); border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); color: var(--ink); text-align: left; }
+.social-connect-tile[aria-busy="true"] { opacity: .7; }
+.social-connect-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.social-connect-copy strong { font-size: var(--wz-text-md); }
+.social-connect-label { color: var(--ink-2); overflow-wrap: anywhere; }
+.social-connect-copy small { color: var(--ink-3); overflow-wrap: anywhere; }
+.social-connect-more > summary { cursor: pointer; min-height: var(--wz-target, 44px); display: flex; align-items: center; color: var(--ink-2); }
+.social-connect-sheet .social-import { display: flex; gap: var(--wz-space-2); }
+.social-connect-sheet .social-import .wz-field { flex: 1; min-width: 0; }
+.social-signin-frame { display: block; width: 100%; height: min(70vh, 640px); border: 0; border-radius: var(--wz-radius, 12px); background: var(--paper-2, transparent); }

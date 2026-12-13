@@ -29,7 +29,7 @@ view:
   port: 9197
 provides: [social-feed]
 system: false
-uses: [wizard-google]
+uses: [wizard-google, messenger, browser]
 needs: []
 health: /healthz
 switches:
@@ -53,9 +53,16 @@ The invite-only Wizard Social network is one more network, and its own screens a
 people, invites, your posts and your identity; the owner's key stays in their browser, encrypted). Once the owner is
 signed in there, the app links its own reading key, so the people they follow show in the feed with no separate step.
 
+Connect your networks (humanitylabs-org/wizard-social#11, app switch `connect-screen`, off by default): the first
+screen and the empty Feed become one Connect screen, a tile per network saying its state in plain words; a tap runs the
+best path the box has (Google app for YouTube, SocialData by username for X, the public API for Bluesky and Mastodon,
+the owner's own sign-in plus the agent reading the following page once for Instagram, TikTok and Reddit). Uploads,
+pasted handles, intervals and keys move under "More ways and settings". The agent gets `social_connect_status`,
+`social_import_following` and `social_signin_link` (only while the switch is on).
+
 Keys: the optional install fields, or Following > Keys (saved in the app's data folder, never shown again).
 Everything lives in the app's own data folder (`/data`: `social-feed.sqlite`, `keys.json`, `receipts/`,
-`social-agent.key`). On for everyone: `/api/switches` lists no switches.
+`social-agent.key`). `/api/switches` lists `connect-screen` (off by default); the feed itself is on for everyone.
 
 Moving a Social tab over from Wizard Signal: `python3 feed/move_from_signal.py --from <Signal data folder>
 --to <this app's data folder> --signal-env <Signal's app.env> --delete-source` (skill/SKILL.md).
