@@ -63,6 +63,14 @@ def trusted_origins():
         {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}
 
 
+def shell_origin():
+    """The Wizard shell's origin: the App Manager lists it first in WIZARD_TRUSTED_ORIGINS (wam trusted_origin_env).
+    Where this app has its own address (`https://<box>:<app port>`) the Google app is not beside it under /wizard-google/,
+    so the Connect screen opens it through the shell (`?open=wizard-google`, wizard-social#17)."""
+    first = next((o.strip().rstrip('/') for o in os.environ.get('WIZARD_TRUSTED_ORIGINS', '').split(',') if o.strip()), '')
+    return first if first.startswith('https://') else None
+
+
 def stamp():
     return socialfeed.stamp()
 
@@ -333,6 +341,8 @@ class Handler(BaseHTTPRequestHandler):
         path, q = self.route()
         if path == '':
             return self.send(308, b'', 'text/plain', {'Location': BASE + '/'})
+        if path == '/handoff' or path.startswith('/handoff/'):  # the Browser app's sign-in viewer (wizard-social#17)
+            return self.handoff(path, q)
         if path == '/healthz':
             return self.send(200, {'ok': True, 'app': 'wizard-social', 'version': VERSION})
         if path == '/api/switches':
@@ -340,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/settings':
             return self.send(200, keys_status())
         if path == '/api/connect':
-            return self.send(200, connect.status(DATA))
+            return self.send(200, dict(connect.status(DATA), shell=shell_origin()))
         if path == '/api/network':  # ?check=1: ask the relay now (the Network screen, after signing in there)
             me = sys.modules[__name__]
             if parse_qs(q).get('check') != ['1']:
@@ -379,6 +389,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/network/'):
             return self.portal('PUT', path[len('/network'):])
         return self.send(405, {'error': 'Method not allowed'})
+
+    def handoff(self, path, q):
+        return portal_host.handoff(socialfeed.app_link(connect.BROWSER_APP)[0], self, self.command, path, q)
 
     def portal(self, method, sub):
         """The portal's own screens inside the app (portal_host.py). Every call that changes or reads owner data is
@@ -437,6 +450,8 @@ class Handler(BaseHTTPRequestHandler):
         if host.lower() not in trusted_hosts() or (origin and origin.lower() not in trusted_origins()) or \
                 self.headers.get('Sec-Fetch-Site') == 'cross-site':
             return self.send(403, {'error': 'Origin not allowed'})
+        if path == '/handoff' or path.startswith('/handoff/'):  # Done and the phone controls of the sign-in viewer
+            return self.handoff(path, self.route()[1])
         if path == '/api/social-feed/upload':
             return self.upload()
         if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':

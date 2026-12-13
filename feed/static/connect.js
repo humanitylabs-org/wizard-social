@@ -7,10 +7,11 @@
 // Uses app.js globals at call time: api, toast, esc, safe, icon, SocialUI.
 window.ConnectUI=(()=>{
   let on=false,st=null,host=null,sheet=null,poll=null,pollUntil=0,busy=new Set(),opts={};
+  const SPIN='<span class="social-spinner" aria-hidden="true"></span>';
   const NOTE={google:'Through your Google account',socialdata:'By your username, no sign-in',public:'From the public follows list',signin:'You sign in, Wizard Social reads it once',paste:'Paste channel links'};
   async function load(){try{st=await api('connect');on=!!st.switch}catch{st=null;on=false}return on}
   function tile(n){const state=n.state==='connected'?'ok':n.state==='found'?'warn':'off',wait=busy.has(n.id);
-    return `<button class="social-connect-tile" data-connect="tap" data-id="${esc(n.id)}" aria-busy="${wait}"><span class="social-connect-copy"><strong>${esc(n.name)}</strong><span class="social-connect-label">${esc(wait?'Importing…':n.label)}${n.state==='connected'&&n.posts?` · ${n.posts} post${n.posts===1?'':'s'}`:''}</span><small>${esc(n.error||n.note||NOTE[n.path]||'')}</small></span><span class="wz-pill ${state}">${n.state==='connected'?'on':n.state==='found'?'found':'off'}</span></button>`}
+    return `<button class="social-connect-tile" data-connect="tap" data-id="${esc(n.id)}" aria-busy="${wait}"${wait?' disabled':''}><span class="social-connect-copy"><strong>${esc(n.name)}</strong><span class="social-connect-label">${wait?SPIN:''}${esc(wait?'Importing…':n.label)}${n.state==='connected'&&n.posts?` · ${n.posts} post${n.posts===1?'':'s'}`:''}</span><small>${esc(n.error||n.note||NOTE[n.path]||'')}</small></span><span class="wz-pill ${state}">${n.state==='connected'?'on':n.state==='found'?'found':'off'}</span></button>`}
   function html(){if(!st)return `<section class="wz-empty" aria-busy="true"><p>Loading…</p></section>`;
     const any=st.networks.some(n=>n.state==='connected');
     return `<section class="social-connect" aria-labelledby="connect-h"><h2 class="wz-sec-h" id="connect-h">Connect your networks</h2><p class="social-note">Tap a network. Your Wizard uses what it already knows${st.messenger?' from Messenger':''}${st.google?' and your Google account':''}, and only reads who you follow. It never posts, likes or follows.</p>
@@ -20,7 +21,9 @@ window.ConnectUI=(()=>{
       <details class="wz-more social-connect-more"${opts.more?' open':''}><summary>More ways and settings</summary><div class="social-following-host"></div><div class="social-connect-keys"></div></details></section>`}
   function paint(el,o){if(el){host=el;opts=o||{}}if(!host||!host.isConnected)return;const more=host.querySelector('.social-connect-more');if(more)opts.more=more.open;host.innerHTML=html();bind();if(opts.more)fillMore()}
   function fillMore(){const f=host?.querySelector('.social-following-host');if(f&&!f.childElementCount)SocialUI.sources(f);const k=host?.querySelector('.social-connect-keys');if(k&&opts.keys)opts.keys(k)}
-  function bind(){host.querySelectorAll('[data-connect]').forEach(b=>b.onclick=e=>{e.preventDefault();act(b.dataset.connect,b.dataset.id).catch(err=>toast(err.message))});
+  const WAIT={feed:'Opening…',allow:'Allowing…'}; // the tiles show their own busy state (busy, tile())
+  const press=(b,id)=>e=>{e.preventDefault();working(WAIT[b.dataset.connect]!==undefined&&b,WAIT[b.dataset.connect],()=>act(b.dataset.connect,b.dataset.id||id)).catch(err=>toast(err.message))};
+  function bind(){host.querySelectorAll('[data-connect]').forEach(b=>b.onclick=press(b));
     const more=host.querySelector('.social-connect-more');if(more)more.ontoggle=()=>{opts.more=more.open;if(more.open)fillMore()}}
   // After an import the box fetches at once: refresh the tiles for a minute so the post counts fill in while the screen is open.
   function watch(){pollUntil=Date.now()+60000;if(poll)return;poll=setInterval(async()=>{if(Date.now()>pollUntil||!host?.isConnected){clearInterval(poll);poll=null;return}await load();paint()},4000)}
@@ -29,7 +32,8 @@ window.ConnectUI=(()=>{
   async function run(id,body){if(busy.has(id))return;busy.add(id);paint();let r;try{r=await api('connect/import',{network:id,...body},{timeout:120000})}finally{busy.delete(id);paint()}
     if(r.needs)return needs(r);closeSheet();toast(added(r));await load();paint();watch();return r}
   async function act(what,id){
-    if(what==='tap')return run(id,{});
+    if(what==='tap')return id==='youtube'&&st?.networks.find(n=>n.id===id)?.needs==='allow'?allow({network:id}):run(id,{});
+    if(what==='allow')return allowAgain();
     if(what==='feed')return opts.feed?.();
     if(what==='read'){closeSheet();return ask(`Read who I follow on ${name(id)} for Wizard Social: call social_signin_link {"network":"${id}"}, send me the link if I need to sign in, then read the page once (read-only) and call social_import_following with the accounts.`)}
     if(what==='agent')return ask('Connect my socials in Wizard Social: call social_connect_status, import each network with social_import_following, and send me at most one sign-in link per network that needs one.');
@@ -39,8 +43,8 @@ window.ConnectUI=(()=>{
   // ----- the one sheet: username once, Allow once, or the sign-in handoff -----
   function openSheet(title,body,id){closeSheet();sheet=document.createElement('dialog');sheet.className='wz-sheet social-connect-sheet';sheet.setAttribute('aria-labelledby','connect-sheet-h');
     sheet.innerHTML=`<h2 id="connect-sheet-h">${esc(title)}</h2>${body}`;document.body.appendChild(sheet);const d=sheet;d.addEventListener('close',()=>{d.remove();if(sheet===d){sheet=null;clearInterval(openSheet.t)}});
-    sheet.querySelectorAll('[data-connect]').forEach(b=>b.onclick=e=>{e.preventDefault();act(b.dataset.connect,b.dataset.id||id).catch(err=>toast(err.message))});
-    const f=sheet.querySelector('form');if(f)f.onsubmit=e=>{e.preventDefault();const v=String(new FormData(f).get('username')||'').trim();if(!v)return toast('Type your username');run(id,{username:v}).catch(err=>toast(err.message))};
+    sheet.querySelectorAll('[data-connect]').forEach(b=>b.onclick=press(b,id));
+    const f=sheet.querySelector('form');if(f)f.onsubmit=e=>{e.preventDefault();const v=String(new FormData(f).get('username')||'').trim();if(!v)return toast('Type your username');working(f.querySelector('button[type=submit]'),'Importing…',()=>run(id,{username:v})).catch(err=>toast(err.message))};
     WzSheet.open(sheet);sheet.querySelector('input')?.focus()}
   function closeSheet(){const d=sheet;if(!d)return;sheet=null;clearInterval(openSheet.t);WzSheet.close(d);d.remove()}
   function needs(r){const n=name(r.network);
@@ -48,26 +52,45 @@ window.ConnectUI=(()=>{
     if(r.needs==='key'){toast(r.message);opts.more=true;return paint()}
     if(r.needs==='google')return openSheet('Connect Google first',`<p class="social-note">${esc(r.message)} Then tap YouTube again.</p>`,r.network);
     if(r.needs==='allow')return allow(r);
+    if(r.needs==='google_scope')return scope(r);
     if(r.needs==='signin')return signin(r);
     toast(r.message||'Could not import')}
   // Instagram, TikTok, Reddit: the Browser app's signed-in browser inside this sheet (its owner handoff). The owner
   // signs in and taps Done there; this sheet then sees the Done and Wizard Social reads the page once and imports it.
-  function signin(r){const n=name(r.network),link=safe(r.handoff_url),page=safe(r.page);
+  function signin(r){const n=name(r.network),link=safe(r.view_url||r.handoff_url),page=safe(r.page);
     if(!link)return openSheet(`Sign in to ${n}`,`<p class="social-note">${esc(n)} shows who you follow only to you. Sign in on ${esc(n)} yourself; your agent then reads your following page once. Read-only: no likes, follows or posts.</p><div class="wz-actions">${page?`<a class="wz-button quiet" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)}</a>`:''}<button class="wz-button" data-connect="read">Ask your agent to read it</button></div>`,r.network);
     if(r.waiting&&sheet)return;
     openSheet(`Sign in to ${n}`,`<p class="social-note">${r.handle?`Found you as ${esc(r.network==='reddit'?r.handle:'@'+r.handle)}. `:''}Sign in below, then tap <strong>Done, give it back</strong>. Wizard Social reads who you follow once. Read-only: no likes, follows or posts.</p>${new URL(link).origin===location.origin?`<iframe class="social-signin-frame" src="${esc(link)}" title="${esc(n)} sign-in in your Wizard's browser" allow="clipboard-read; clipboard-write"></iframe><p class="social-note"><a href="${esc(link)}" target="_blank" rel="noopener">Open full screen</a></p>`:`<div class="wz-actions"><a class="wz-button" href="${esc(link)}" target="_blank" rel="noopener">Sign in</a></div>`}`,r.network);
-    clearInterval(openSheet.t);let tries=0,asking=false;openSheet.t=setInterval(async()=>{if(!sheet||++tries>300){clearInterval(openSheet.t);return}if(asking)return;asking=true;
-      try{const x=await api('connect/finish',{network:r.network},{timeout:120000});asking=false;if(x.waiting){if(x.reading)note(`Reading who you follow on ${n}…`);return}clearInterval(openSheet.t);closeSheet();
+    clearInterval(openSheet.t);let tries=0,asking=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>300){clearInterval(openSheet.t);return}
+      // Waiting answers in a moment; an ask that runs longer is the read after the owner's Done (up to 2 minutes).
+      if(asking){if(Date.now()-asking>6000)note(`Reading who you follow on ${n}…`,true,true);return}asking=Date.now();
+      try{const x=await api('connect/finish',{network:r.network},{timeout:120000});asking=0;if(x.waiting){if(x.reading)note(`Reading who you follow on ${n}…`,true);return}clearInterval(openSheet.t);closeSheet();
         if(x.gone)return toast(`The ${n} sign-in ended. Tap ${n} to start again.`);toast(added(x));await load();paint();watch()}
-      catch(e){asking=false;clearInterval(openSheet.t);closeSheet();toast(e.message)}},3000)}
-  function note(text){const p=sheet?.querySelector('.social-note');if(p)p.textContent=text}
-  // YouTube's permission: Wizard's own Allow sheet over this app (WizardApp.access.allow, still inside the tile's tap);
-  // the import then runs at once. An older Wizard has no such sheet: the owner allows it in the Google app and the
-  // import comes in by itself while this sheet is open.
-  async function allow(r){const v=await (window.WizardApp?.access?.allow?.({app:'wizard-google'})||Promise.resolve('unavailable')).catch(()=>'unavailable');
-    if(v==='allowed')return run('youtube',{});
+      catch(e){asking=0;clearInterval(openSheet.t);closeSheet();toast(e.message)}},3000)}
+  // Progress in the open sheet; busy: a spinner, and the finished sign-in view makes room for it.
+  function note(text,busy,keep){const p=sheet?.querySelector('.social-note');if(!p)return;p.innerHTML=(busy?SPIN:'')+esc(text);p.setAttribute('role','status');if(busy&&!keep)sheet.querySelectorAll('.social-signin-frame,.social-signin-frame+.social-note').forEach(x=>x.remove())}
+  // YouTube's permission: Wizard's own Allow sheet over this app (WizardApp.access.allow), which opens only right after
+  // a tap. Once the box knows the Google app waits for an Allow (status needs:'allow'), the tile's tap asks it first.
+  // When it can't open (the tap went stale during the round trip, an older Wizard, a plain browser tab) this sheet's
+  // one Allow button asks again with a fresh tap, else opens the Google app's own "Waiting for you" inside Wizard;
+  // the import then comes in by itself while the sheet is open (wizard-social#17: never a dead end).
+  // Where the Google app is: beside this one on a gateway that routes apps by path (/wizard-social/ -> /wizard-google/,
+  // its exact step via ?start=), else (this app on its own https://<box>:<port>) opened by id through the Wizard shell.
+  const google=(start='')=>location.pathname.startsWith('/wizard-social/')||!st?.shell?new URL('../wizard-google/'+start,location.href).href:st.shell+'/wizard-os-home/?open=wizard-google';
+  const askAllow=()=>(window.WizardApp?.access?.allow?.({app:'wizard-google'})||Promise.resolve('unavailable')).catch(()=>'unavailable');
+  async function allow(r){const v=await askAllow();
+    if(v==='allowed'||v==='nothing_waiting')return run('youtube',{}); // nothing_waiting: already allowed, or a new request
     if(v==='not_now')return toast('Not allowed. Tap YouTube to ask again.');
-    openSheet('Allow YouTube',`<p class="social-note">Wizard Social reads only the list of channels you subscribe to, through your Google app. It asked the Google app for this once; allow it there and your subscriptions come in here by themselves.</p>`,r.network);
-      clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>40){clearInterval(openSheet.t);return}try{const x=await api('connect/import',{network:'youtube'},{timeout:60000});if(!x.needs){clearInterval(openSheet.t);closeSheet();toast(added(x));await load();paint();watch()}}catch{}},3000);return}
+    openSheet('Allow YouTube',`<p class="social-note">Wizard Social reads only the list of channels you subscribe to, through your Google app. Tap Allow once; your subscriptions then come in here by themselves.</p><div class="wz-actions"><button class="wz-button" data-connect="allow">Allow</button></div>`,r.network);
+    importWhileOpen()}
+  // Google has not been allowed YouTube on the owner's account yet: the button opens the Google app straight at its
+  // one "Switch on YouTube" step (?start=service, wizard-google), which runs Google's consent; the import then runs here.
+  function scope(r){openSheet('Switch on YouTube',`<p class="social-note">Your Google account has not allowed YouTube yet. Tap the button, then allow YouTube once; your subscriptions then come in here by themselves.</p><div class="wz-actions"><a class="wz-button" href="${esc(google('?start=service&service=youtube'))}" target="_blank" rel="noopener">Switch on YouTube</a></div>`,r.network);importWhileOpen()}
+  function importWhileOpen(){clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>100){clearInterval(openSheet.t);return}try{const x=await api('connect/import',{network:'youtube'},{timeout:60000});if(!x.needs){clearInterval(openSheet.t);closeSheet();toast(added(x));await load();paint();watch()}}catch{}},3000)}
+  async function allowAgain(){const v=await askAllow();
+    if(v==='allowed'||v==='nothing_waiting'){closeSheet();return run('youtube',{})}
+    if(v==='not_now')return toast('Not allowed yet. Tap Allow when you are ready.');
+    const a=document.createElement('a');a.href=google();a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove(); // Wizard opens it as its app
+    note('The Google app is open: tap Allow under Waiting for you, at the top. Your subscriptions then come in here by themselves.',true)}
   return {load,paint,get on(){return on},get status(){return st}}
 })();

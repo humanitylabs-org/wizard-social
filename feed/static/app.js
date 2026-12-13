@@ -11,6 +11,13 @@ function ago(raw){let t=new Date(raw);if(!raw||isNaN(t))return 'Undated';let d=M
 function when(raw){if(!raw)return 'Not checked yet';let t=new Date(raw),d=Math.max(0,(Date.now()-t)/1000);return d<60?'just now':d<3600?Math.floor(d/60)+'m ago':d<86400?Math.floor(d/3600)+'h ago':t.toLocaleDateString(undefined,{month:'short',day:'numeric'})}
 function full(raw){let t=new Date(raw);return raw&&!isNaN(t)?t.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):''}
 function toast(t){$('#toast').textContent=t;$('#toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),5000)}
+// A button that waits on the box shows it at once (wizard-social#17): disabled, a spinner and a short label (icon
+// buttons: the spinner alone), double taps ignored; it comes back as it was when the work ends, also on an error
+// (the caller shows the message). Anything else (a file label) gets the spinner beside its content.
+function working(el,label,fn){if(!el)return Promise.resolve().then(fn);if(el.getAttribute('aria-busy')==='true')return Promise.resolve();
+  const was=el.innerHTML,btn=el.tagName==='BUTTON',spin='<span class="social-spinner" aria-hidden="true"></span>';el.setAttribute('aria-busy','true');
+  if(btn){el.disabled=true;el.innerHTML=spin+(label&&!el.classList.contains('wz-icon-button')?`<span>${esc(label)}</span>`:'')}else el.insertAdjacentHTML('afterbegin',spin);
+  return Promise.resolve().then(fn).finally(()=>{if(btn){el.innerHTML=was;el.disabled=false}else el.querySelector(':scope>.social-spinner')?.remove();el.removeAttribute('aria-busy')})}
 async function api(path,body,{timeout=20000}={}){const ctrl=new AbortController(),timer=setTimeout(()=>{ctrl.timedOut=true;ctrl.abort()},timeout);
   try{const r=await fetch(new URL('api/'+path,base),{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal:ctrl.signal});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.error||'Unable to connect');return d}
   catch(e){if(ctrl.timedOut)throw Error('Your Wizard took too long to answer.');throw e}finally{clearTimeout(timer)}}
@@ -35,11 +42,14 @@ function render(){
   $('#app').innerHTML=`<div class="wz-app"><header class="wz-head"><h1>Wizard Social</h1></header>${tabs()}<main class="wz-scroll" id="content">${route==='feed'?'<div class="social-host"></div>':route==='network'?networkPanel():connect?'<section class="wz-sec social-connect-host"></section>':'<section class="wz-sec social-following-host"></section>'+keysPanel()}</main></div>`;
   bind();if(route==='feed')SocialUI.open($('.social-host'));else if(route==='network'){SocialUI.close();if(!net)loadNetwork()}else if(connect){SocialUI.close();ConnectUI.paint($('.social-connect-host'),{keys:window.ConnectKeys,feed:()=>navigate('feed')})}else{SocialUI.close();SocialUI.sources($('.social-following-host'));if(!keys)loadKeys()}}
 // The keys inside the Connect screen's "More ways and settings" fold.
-window.ConnectKeys=el=>{const show=()=>{if(!el.isConnected)return;el.innerHTML=keysPanel();const f=el.querySelector('form[data-form="keys"]');if(f)f.onsubmit=e=>{e.preventDefault();saveKeys(f).catch(err=>toast(err.message))};el.querySelectorAll('[data-action]').forEach(b=>b.onclick=e=>{e.preventDefault();act(b.dataset.action,b.dataset.id).catch(err=>toast(err.message))})};if(keys)show();else loadKeys().then(show)}
+window.ConnectKeys=el=>{const show=()=>{if(!el.isConnected)return;el.innerHTML=keysPanel();const f=el.querySelector('form[data-form="keys"]');if(f)f.onsubmit=submitWith(f,'Saving…',saveKeys);el.querySelectorAll('[data-action]').forEach(b=>b.onclick=pressAct(b))};if(keys)show();else loadKeys().then(show)}
 async function loadKeys(){try{keys=await api('settings')}catch(e){toast(e.message);keys={keys:[],google:false}}if(route==='following'){const el=$('.social-keys');if(el){el.outerHTML=keysPanel();bind()}}}
-function bind(){$$('#app [data-action]').forEach(el=>el.onclick=e=>{e.preventDefault();act(el.dataset.action,el.dataset.id,el).catch(err=>toast(err.message))});
-  const f=$('form[data-form="keys"]');if(f)f.onsubmit=e=>{e.preventDefault();saveKeys(f).catch(err=>toast(err.message))};
-  const n=$('form[data-form="portal"]');if(n)n.onsubmit=e=>{e.preventDefault();connectPortal(n).catch(err=>toast(err.message))}}
+const BUSY={'network-check':'Checking…','clear-key':'Removing…'}; // the actions that wait on the box (fetch keeps SocialUI.busy until it settles)
+const pressAct=el=>e=>{e.preventDefault();working(BUSY[el.dataset.action]!==undefined&&el,BUSY[el.dataset.action],()=>act(el.dataset.action,el.dataset.id,el)).catch(err=>toast(err.message))};
+const submitWith=(f,label,fn)=>e=>{e.preventDefault();working(f.querySelector('button[type=submit],button:not([type])'),label,()=>fn(f)).catch(err=>toast(err.message))};
+function bind(){$$('#app [data-action]').forEach(el=>el.onclick=pressAct(el));
+  const f=$('form[data-form="keys"]');if(f)f.onsubmit=submitWith(f,'Saving…',saveKeys);
+  const n=$('form[data-form="portal"]');if(n)n.onsubmit=submitWith(n,'Asking…',connectPortal)}
 async function saveKeys(f){const changes={};for(const inp of f.querySelectorAll('input[type=password]'))if(inp.value.trim())changes[inp.name]=inp.value.trim();if(!Object.keys(changes).length)return toast('Paste a key first');keys=await api('settings',{keys:changes});toast('Keys saved');render()}
 async function act(action,id,el){
   if(action==='nav')return navigate(id);

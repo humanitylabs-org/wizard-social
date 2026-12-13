@@ -132,7 +132,7 @@ def handle_get(h):
         if h.headers.get('X-Wizard-Grant') != MESSENGER_GRANT:
             return _send(h, 401, {'error': {'code': 'caller_unknown', 'message': 'Send X-Wizard-Grant.'}})
         return _send(h, 200, {'accounts': MESSENGER_ACCOUNTS})
-    if path == '/browser/handoff/':
+    if path in ('/browser/handoff/', '/handoff/'):  # the real Browser serves it at /handoff/ (its owner route)
         return _send(h, 200, (VIEWER % (BROWSER['page'] or 'nothing')).encode(), 'text/html')
     if path == '/consumer/v1/handoff':
         if h.headers.get('X-Wizard-Grant') != BROWSER_GRANT:
@@ -256,7 +256,7 @@ def handle_post(h, body):
     u = urlsplit(h.path)
     if u.path in ('/consumer/v1/call', '/consumer/v1/request'):
         return handle_google(h, u.path, body) or True
-    if u.path in ('/consumer/v1/handoff', '/consumer/v1/read', '/browser/handoff/done'):
+    if u.path in ('/consumer/v1/handoff', '/consumer/v1/read', '/browser/handoff/done', '/handoff/done'):
         return handle_browser(h, u.path, body) or True
     m = re.fullmatch(r'/v2/acts/([^/]+)/runs', u.path)
     if not m:
@@ -274,7 +274,7 @@ def handle_post(h, body):
 
 def handle_browser(h, path, body):
     """The Browser app: an app starts the owner's sign-in, the owner taps Done in the viewer, the app reads the page."""
-    if path == '/browser/handoff/done':
+    if path in ('/browser/handoff/done', '/handoff/done'):
         BROWSER['done'] = True
         return _send(h, 200, {'ok': True, 'owner_done': True})
     if h.headers.get('X-Wizard-Grant') != BROWSER_GRANT:
@@ -283,8 +283,8 @@ def handle_browser(h, path, body):
     if path == '/consumer/v1/handoff':
         BROWSER.update(session='ho_fixture%d' % (len(CALLS) + 1), done=False, page=url)
         CALLS.append('handoff ' + url)
-        base = 'http://%s' % h.headers.get('Host', '127.0.0.1')
-        return _send(h, 200, {'url': base + '/browser/handoff/#fixture', 'path': '/handoff/#fixture', 'expires_in_s': 900,
+        # Like the real Browser (BROWSER_PUBLIC_URL unset): a path on the owner's own origin, behind the owner gateway.
+        return _send(h, 200, {'url': '/browser/handoff/#fixturefixture0001', 'path': '/handoff/#fixturefixture0001', 'expires_in_s': 900,
                               'session_id': BROWSER['session']})
     site = urlsplit(url).hostname or ''
     if not BROWSER['page'] or site != urlsplit(BROWSER['page']).hostname:

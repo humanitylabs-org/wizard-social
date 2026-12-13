@@ -192,3 +192,10 @@ body.social-viewer-open { overflow: hidden; }
 .social-tab { max-width: 720px; margin-inline: auto; }
 .social-thread-toggle { margin: calc(-1 * var(--wz-space-2)) 0; }
 .social-foot { margin-top: calc(-1 * var(--wz-space-2)); }
+
+/* A button that waits on the box (working() in app.js, wizard-social#17): the kit-coloured .social-spinner above. */
+:is(button, .social-connect-label, .social-note) > .social-spinner { margin-inline-end: .45em; }
+.wz-icon-button > .social-spinner { margin: 0; }
+[aria-busy="true"]:is(button, label) { cursor: progress; }
+button[aria-busy="true"]:disabled { opacity: .85; }
+.social-note[role="status"] { display: flex; align-items: center; }

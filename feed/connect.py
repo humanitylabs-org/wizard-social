@@ -107,6 +107,8 @@ def status(data_dir, known=None):
     rows = {n['id']: n for n in sf.networks(data_dir)}
     google = bool(sf.google_link()[0])
     me = found(data_dir, known)
+    with sf.db(data_dir) as c:
+        yt_needs = sf.get(c, 'youtube_needs', '') if google else ''
     out = []
     for n in NETWORKS:
         r = rows[n]
@@ -128,7 +130,7 @@ def status(data_dir, known=None):
         out.append({'id': n, 'name': r['name'], 'state': state, 'label': label, 'accounts': r['accounts'], 'posts': r['posts'],
                     'handle': handle, 'handle_from': src, 'handle_from_words': WHERE.get(src, ''), 'path': p,
                     'needs_username': p in ('socialdata', 'public') and not handle, 'fetches': r['provider'], 'note': note,
-                    'last_fetch': r['last_fetch'], 'error': r['error']})
+                    'last_fetch': r['last_fetch'], 'error': r['error'], **({'needs': yt_needs} if n == 'youtube' and yt_needs else {})})
     return {'switch': True, 'networks': out, 'google': google,
             'messenger': bool(sf.app_link(MESSENGER_APP)[0])}
 
@@ -219,6 +221,18 @@ def follows_on_page(network, links, own=None):
     return out[:sf.MAX_ACCOUNTS]
 
 
+HANDOFF_TOKEN = re.compile(r'#([A-Za-z0-9]{16,128})$')
+
+
+def view_link(handoff):
+    """The Browser app's sign-in viewer under Wizard Social's own address (server.py passes `handoff/` through to the
+    Browser app), so the screen opens it through the same owner route as this app: an owner gateway that lets only its
+    own allowlist of /browser/ paths through answered the Browser app's own /browser/handoff/ link with "Box-only API"
+    (wizard-social#17). Relative to the app's page; None when the link carries no handoff token."""
+    m = HANDOFF_TOKEN.search(handoff or '')
+    return 'handoff/#' + m[1] if m else None
+
+
 def signin_link(data_dir, network, known=None, handle=None):
     """Opens the owner's sign-in in the Browser app's signed-in browser (its owner handoff) on the network's following
     page (its sign-in page first when the owner is signed out). Without a Browser app, the owner signs in on the page
@@ -236,8 +250,8 @@ def signin_link(data_dir, network, known=None, handle=None):
         handoff = d['url']
         with sf.db(data_dir) as c:
             sf.put(c, 'signin', {'network': network, 'handle': handle, 'page': page, 'at': time.time(), 'link': handoff})
-    return {'network': network, 'handoff_url': handoff, 'page': page, 'login': login, 'handle': handle,
-            'read_only': True,
+    return {'network': network, 'handoff_url': handoff, 'view_url': view_link(handoff), 'page': page, 'login': login,
+            'handle': handle, 'read_only': True,
             'next': ('Send the owner handoff_url (their Wizard shows its signed-in browser), wait until they tap Done, then '
                      'call social_import_following again with this network: Wizard Social reads the page once itself.'
                      if handoff else
@@ -262,7 +276,8 @@ def signin_finish(data_dir, network):
                 sf.put(c, 'signin', {})
             return None
         return {'network': network, 'waiting': True, 'opened': bool(st.get('owner_opened')), 'active': True,
-                'handoff_url': pending.get('link'), 'page': pending['page'], 'handle': pending.get('handle')}
+                'handoff_url': pending.get('link'), 'view_url': view_link(pending.get('link')), 'page': pending['page'],
+                'handle': pending.get('handle')}
     with LOCK, sf.db(data_dir) as c:  # one read per sign-in, also when the sheet and the agent ask at once
         pending = sf.get(c, 'signin', {})
         if pending.get('network') != network:
@@ -300,11 +315,18 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
         if not sf.google_link()[0]:
             return {'network': network, 'needs': 'google', 'message': 'Connect your Google account in the Google app first.'}
         try:
-            return dict(sf.import_follows(data_dir, network, google=True), via='Google')
+            out = dict(sf.import_follows(data_dir, network, google=True), via='Google')
         except ValueError as e:
-            if 'allow it' in str(e):
-                return {'network': network, 'needs': 'allow', 'message': 'Allow Wizard Social to read your YouTube subscriptions once.'}
-            raise
+            need = 'allow' if 'allow it' in str(e) else 'google_scope' if 'switch on YouTube' in str(e) else None
+            if not need:
+                raise
+            with sf.db(data_dir) as c:  # the next tap asks Wizard's Allow sheet first, while that tap is still fresh
+                sf.put(c, 'youtube_needs', need)
+            return {'network': network, 'needs': need, 'message': 'Allow Wizard Social to read your YouTube subscriptions once.'
+                    if need == 'allow' else 'Switch on YouTube for your account in the Google app, then come back here.'}
+        with sf.db(data_dir) as c:
+            sf.put(c, 'youtube_needs', '')
+        return out
     handle, src = (sf._norm_handle(network, typed), 'owner') if typed else found(data_dir, known).get(network, (None, None))
     if typed and not handle:
         raise ValueError(f'That is not a {sf.NETWORKS[network]} username.')

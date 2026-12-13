@@ -99,12 +99,13 @@ window.SocialUI=(()=>{
   function settle(){const b=document.querySelector('.social-tabs [data-action="fetch"]');if(b&&b.getAttribute('aria-busy')==='true'&&data&&!data.fetching?.length&&loadedAt>busySince)busyState(b,false)}
   function paint(){settle();
     if(!host||!host.isConnected)return;host.innerHTML=`<div class="social-tab">${body()}</div>`;bindIn(host);const c=host.querySelector('.social-connect-host');if(c)ConnectUI.paint(c,{feed:()=>{loadedAt=0;load()},keys:window.ConnectKeys})}
-  function bindIn(root){root.querySelectorAll('[data-social]').forEach(el=>{el.onclick=e=>{const a=e.target.closest('a,video');if(a&&a!==el&&el.contains(a))return;e.preventDefault();e.stopPropagation();click(el.dataset.social,el.dataset.id,el).catch(err=>toast(err.message))};
+  const WAIT={google:'Importing…'}; // buttons that wait on the box (working(), app.js); Check now keeps busyState until the fetch settles
+  function bindIn(root){root.querySelectorAll('[data-social]').forEach(el=>{el.onclick=e=>{const a=e.target.closest('a,video');if(a&&a!==el&&el.contains(a))return;e.preventDefault();e.stopPropagation();working(WAIT[el.dataset.social]!==undefined&&el,WAIT[el.dataset.social],()=>click(el.dataset.social,el.dataset.id,el)).catch(err=>toast(err.message))};
       if(el.getAttribute('role')==='button')el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();el.click()}}});
     // A broken profile photo falls back to the initials on their tone; any other broken image just hides.
     root.querySelectorAll('img').forEach(i=>i.onerror=()=>{const a=i.closest('.social-avatar');if(a){a.textContent=a.dataset.initials||'?'}else i.style.display='none'});
-    root.querySelectorAll('form[data-social-form]').forEach(f=>f.onsubmit=e=>{e.preventDefault();submit(f).catch(err=>toast(err.message))});
-    root.querySelectorAll('input[type=file][data-network]').forEach(inp=>inp.onchange=()=>upload(inp).catch(err=>toast(err.message)));
+    root.querySelectorAll('form[data-social-form]').forEach(f=>f.onsubmit=e=>{e.preventDefault();working(f.querySelector('button[type=submit],button:not([type])'),f.dataset.socialForm==='rules'?'Saving…':'Importing…',()=>submit(f)).catch(err=>toast(err.message))});
+    root.querySelectorAll('input[type=file][data-network]').forEach(inp=>inp.onchange=()=>working(inp.closest('label'),'',()=>upload(inp)).catch(err=>toast(err.message)));
     root.querySelectorAll('select[data-interval]').forEach(sel=>sel.onchange=()=>api('social-feed/interval',{network:sel.dataset.interval,interval_seconds:Number(sel.value)}).then(()=>toast('Saved')).catch(e=>toast(e.message)));
     root.querySelectorAll('input[type=checkbox][data-account]').forEach(cb=>cb.onchange=()=>api('social-feed/account',{network:cb.dataset.network,account:cb.dataset.account,enabled:cb.checked}).then(()=>toast(cb.checked?'Turned on':'Turned off')).catch(e=>{cb.checked=!cb.checked;toast(e.message)}))}
   const find=id=>(data?.items||[]).find(x=>x.id===id)||(data?.filtered||[]).find(x=>x.id===id);
