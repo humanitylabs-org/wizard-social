@@ -1,4 +1,4 @@
-"""Connect your networks in a few taps (humanitylabs-org/wizard-social#11, behind the app switch `connect-screen`).
+"""Connect your networks in a few taps (humanitylabs-org/wizard-social#11; on for everyone since its show-and-tell).
 
 One state per network for the Connect screen and the agent: how many accounts are followed, the owner's own handle on
 that network when the box already knows it (Messenger's signed-in accounts, or an earlier import) and the best path to
@@ -25,7 +25,6 @@ try:
 except ImportError:  # pragma: no cover - server.py puts httplite in place first
     import httplite as requests
 
-SWITCH = 'connect-screen'
 NETWORKS = ('youtube', 'instagram', 'tiktok', 'x', 'reddit', 'bluesky', 'mastodon')
 MESSENGER_APP = 'messenger'
 MESSENGER_PATH = '/consumer/v1/own-accounts'
@@ -37,20 +36,6 @@ SIGNIN = {  # where the owner's own following list is, once signed in (the agent
     'tiktok': ('https://www.tiktok.com/login', 'https://www.tiktok.com/@{u}/following'),
     'reddit': ('https://www.reddit.com/login/', 'https://www.reddit.com/subreddits/mine/'),
 }
-
-
-# ----- the switch (wizard.app-switches/1), kept on the box -----
-def switch_on(data_dir):
-    with sf.db(data_dir) as c:
-        return bool(sf.get(c, 'switches', {}).get(SWITCH))
-
-
-def set_switch(data_dir, on):
-    with sf.db(data_dir) as c:
-        sw = sf.get(c, 'switches', {})
-        sw[SWITCH] = bool(on)
-        sf.put(c, 'switches', sw)
-    return bool(on)
 
 
 # ----- the owner's own handles the box already knows -----
@@ -144,7 +129,7 @@ def status(data_dir, known=None):
                     'handle': handle, 'handle_from': src, 'handle_from_words': WHERE.get(src, ''), 'path': p,
                     'needs_username': p in ('socialdata', 'public') and not handle, 'fetches': r['provider'], 'note': note,
                     'last_fetch': r['last_fetch'], 'error': r['error']})
-    return {'switch': switch_on(data_dir), 'networks': out, 'google': google,
+    return {'switch': True, 'networks': out, 'google': google,
             'messenger': bool(sf.app_link(MESSENGER_APP)[0])}
 
 

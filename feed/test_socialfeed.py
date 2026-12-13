@@ -62,9 +62,10 @@ class SocialFeedTests(unittest.TestCase):
 
     def test_no_switch_and_rules_tools_listed(self):
         sw = s.switches()['switches']
-        self.assertEqual([(x['id'], x['on'], x['issues']) for x in sw], [('connect-screen', False, ['humanitylabs-org/wizard-social#11'])])
+        self.assertEqual(sw, [])  # the Connect screen (wizard-social#11) is on for everyone, like the feed
         names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
-        self.assertEqual(names, ['social_rules_get', 'social_rules_set'])  # switch off: nothing changes
+        self.assertEqual(names, ['social_rules_get', 'social_rules_set', 'social_connect_status', 'social_import_following',
+                                 'social_signin_link'])
 
     def mcp_tool(self, name, args=None):
         out = s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args or {}}})['result']
@@ -77,9 +78,6 @@ class SocialFeedTests(unittest.TestCase):
         grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), f'http://127.0.0.1:{self.fake.server_port}')
         qa_fake_social.GOOGLE.update(allowed=False, requests=[])
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out) as soon:
-            off = s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'social_connect_status', 'arguments': {}}})
-            self.assertEqual(off['error']['code'], -32602)  # off: the tools are not there
-            connect.set_switch(s.DATA, True)
             names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
             self.assertEqual(names[2:], ['social_connect_status', 'social_import_following', 'social_signin_link'])
             st = {n['id']: n for n in self.mcp_tool('social_connect_status')['networks']}
@@ -122,7 +120,6 @@ class SocialFeedTests(unittest.TestCase):
         grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
         qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0)
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out) as soon:
-            connect.set_switch(s.DATA, True)
             first = self.mcp_tool('social_import_following', {'network': 'instagram'})
             self.assertEqual((first['needs'], first['handoff_url']), ('signin', base + '/browser/handoff/#fixture'))
             self.assertEqual(qa_fake_social.BROWSER['page'], 'https://www.instagram.com/fixture_me_ig/following/')
@@ -517,15 +514,11 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(requests.post(u + '/api/social-feed/view', json={'network': 'nope'}, headers=h).status_code, 400)
             st = requests.get(u + '/api/network').json()
             self.assertEqual((st['linked'], st['portal']), (False, ''))
-            self.assertEqual([x['on'] for x in requests.get(u + '/api/switches').json()['switches']], [False])
-            self.assertEqual(requests.post(u + '/api/connect/import', json={'network': 'x'}, headers=h).status_code, 404)  # off
+            self.assertEqual(requests.get(u + '/api/switches').json()['switches'], [])
             sw = {'X-Wizard-Switch': '1', **h}
-            self.assertEqual(requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': True}, headers=h).status_code, 403)
-            on = requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': True}, headers=sw).json()
-            self.assertEqual(on['switches'][0]['on'], True)
+            self.assertEqual(requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': False}, headers=sw).status_code, 404)
             self.assertEqual(requests.get(u + '/api/connect').json()['switch'], True)
             self.assertEqual(requests.post(u + '/api/connect/import', json={'network': 'reddit'}, headers=h).json()['needs'], 'signin')
-            requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': False}, headers=sw)
             keys = requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'yt-key'}}, headers=h).json()
             self.assertNotIn('yt-key', json.dumps(keys))
             self.assertEqual(requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'x'}},

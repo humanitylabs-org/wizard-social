@@ -236,7 +236,7 @@ CONNECT_TOOLS = [
 
 
 def tools():
-    return MCP_TOOLS + (CONNECT_TOOLS if connect.switch_on(DATA) else [])
+    return MCP_TOOLS + CONNECT_TOOLS
 
 
 def connect_import(net, username=None, accounts=None):
@@ -244,7 +244,7 @@ def connect_import(net, username=None, accounts=None):
 
 
 def mcp_call(name, args):
-    if name in {t['name'] for t in CONNECT_TOOLS} and connect.switch_on(DATA):
+    if name in {t['name'] for t in CONNECT_TOOLS}:
         if name == 'social_connect_status':
             return connect.status(DATA)
         if not isinstance(args.get('network'), str):
@@ -287,13 +287,8 @@ def mcp(msg):
 
 
 def switches():
-    """wizard.app-switches/1: the feed is on for everyone (wizard-social#7); the Connect screen (wizard-social#11) is off
-    until the owner turns it on."""
-    return {'contract': 'wizard.app-switches/1', 'app': 'wizard-social', 'switches': [
-        {'id': connect.SWITCH, 'label': 'Connect your networks in a few taps', 'on': connect.switch_on(DATA), 'default': False,
-         'description': 'The first screen and the empty Feed become one Connect screen: a tile per network that uses what '
-                        'your Wizard already knows (Google, Messenger), and agent tools to connect them in chat.',
-         'issues': ['humanitylabs-org/wizard-social#11']}]}
+    """wizard.app-switches/1: the feed (wizard-social#7) and the Connect screen (wizard-social#11) are on for everyone."""
+    return {'contract': 'wizard.app-switches/1', 'app': 'wizard-social', 'switches': []}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -455,10 +450,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/switches':
                 if self.headers.get('X-Wizard-Switch') != '1':
                     return self.send(403, {'error': 'X-Wizard-Switch: 1 required'})
-                if data.get('id') != connect.SWITCH or not isinstance(data.get('on'), bool):
-                    return self.send(404, {'error': 'Unknown switch'})
-                connect.set_switch(DATA, data['on'])
-                return self.send(200, switches())
+                return self.send(404, {'error': 'Unknown switch'})
             if path == '/api/settings':
                 return self.send(200, save_keys(data.get('keys')))
             if path == '/api/network':
@@ -472,8 +464,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, st)
             me, net = sys.modules[__name__], data.get('network', '')
             if path in ('/api/connect/import', '/api/connect/signin', '/api/connect/finish'):
-                if not connect.switch_on(DATA):
-                    return self.send(404, {'error': 'Not found'})
                 if set(data) - {'network', 'username', 'accounts'}:
                     raise ValueError('Unknown field')
                 if path == '/api/connect/signin':

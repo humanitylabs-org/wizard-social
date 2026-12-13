@@ -1,5 +1,5 @@
 'use strict';
-// Connect your networks (humanitylabs-org/wizard-social#11, app switch wizard-social:connect-screen, off by default).
+// Connect your networks (humanitylabs-org/wizard-social#11, on for everyone).
 // One tile per network says its state in plain words and a tap runs that network's best path on the box
 // (feed/connect.py): YouTube through the Google app, X through SocialData by the username Messenger already knows,
 // Bluesky/Mastodon from the public API, Instagram/TikTok/Reddit by a sign-in the owner does themselves and their agent
