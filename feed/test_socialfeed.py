@@ -482,14 +482,16 @@ class SocialFeedTests(unittest.TestCase):
         md = (root / 'wizard.md').read_text()
         self.assertIn('icon: feed/static/icon.png', md)
         static = Path(s.ROOT) / 'static'
-        for name in ('icon.png', 'icon-192.png', 'icon-maskable.png', 'favicon-32.png', 'manifest.webmanifest'):
+        for name in ('icon.png', 'icon-192.png', 'icon-maskable.png', 'favicon.svg', 'favicon-32.png', 'manifest.webmanifest'):
             self.assertIn(name, s.STATIC)
             self.assertTrue((static / name).exists(), name)
         self.assertEqual((static / 'icon.png').read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
         manifest = json.loads((static / 'manifest.webmanifest').read_text())
         self.assertEqual({i['src'] for i in manifest['icons']}, {'icon-192.png', 'icon.png', 'icon-maskable.png'})
         self.assertIn('maskable', [i['purpose'] for i in manifest['icons']])
-        self.assertIn('href="favicon-32.png"', (static / 'index.html').read_text())
+        self.assertIn('href="favicon.svg"', (static / 'index.html').read_text())
+        self.assertIn('fill="oklch(0.79 ', (static / 'favicon.svg').read_text())  # the app colour, hue 322 (palette.tone)
+        self.assertIn(' 322)"', (static / 'favicon.svg').read_text())
         for f in (static / 'index.html', static / 'network.html', root / 'src' / 'icon.svg', root / 'src' / 'app.js'):
             self.assertNotIn('>w.<', f.read_text(), f)
 
