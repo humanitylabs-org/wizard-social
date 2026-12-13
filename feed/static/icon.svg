@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+ <linearGradient id="base" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17121F"/><stop offset="1" stop-color="#0C0A12"/></linearGradient>
+ <radialGradient id="top" cx=".5" cy="-.08" r=".75"><stop offset="0" stop-color="#EF90FE" stop-opacity=".40"/><stop offset=".8" stop-color="#EF90FE" stop-opacity="0"/></radialGradient>
+ <radialGradient id="bot" cx=".5" cy="1.2" r=".6"><stop offset="0" stop-color="#EF90FE" stop-opacity=".26"/><stop offset="1" stop-color="#EF90FE" stop-opacity="0"/></radialGradient>
+ <radialGradient id="bloom" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#EF90FE" stop-opacity=".42"/><stop offset="1" stop-color="#EF90FE" stop-opacity="0"/></radialGradient>
+ <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".07"/><stop offset=".38" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+ <linearGradient id="lit" x1=".4" y1="0" x2=".6" y2="1"><stop offset="0" stop-color="#F8D0FF"/><stop offset=".46" stop-color="#EF90FE"/><stop offset="1" stop-color="#C476D4"/></linearGradient>
+ <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="22"/></filter>
+ <filter id="lift" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity=".35"/></filter>
+ <clipPath id="sq"><rect width="512" height="512" rx="164"/></clipPath>
+</defs>
+<g clip-path="url(#sq)">
+ <rect width="512" height="512" fill="url(#base)"/>
+ <rect width="512" height="512" fill="url(#top)"/>
+ <rect width="512" height="512" fill="url(#bot)"/>
+ <circle cx="256" cy="256" r="160" fill="url(#bloom)" filter="url(#soft)"/>
+ <g transform="translate(76.8 76.8) scale(0.7)" filter="url(#lift)"><path d="M89 408 184 172C195 145 197 127 182 109C180 106 184 103 188 105C219 120 231 145 242 172L283 290L238 401Q236 404 236 408H233V346C233 331 221 318 206 318C191 318 179 331 179 346V408ZM254 408 322 237C330 217 332 204 321 191C320 189 322 187 325 188C347 199 357 217 365 237L423 408H358V363C358 352 349 343 338 343C327 343 318 352 318 363V408Z" fill="url(#lit)" fill-rule="nonzero"/></g>
+ <rect width="512" height="512" fill="url(#sheen)"/>
+</g>
+<rect x="2" y="2" width="508" height="508" rx="162" fill="none" stroke="#EF90FE" stroke-opacity=".38" stroke-width="4"/>
+</svg>
