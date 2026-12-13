@@ -349,6 +349,60 @@ class SocialFeedTests(unittest.TestCase):
         self.assertFalse(mv.move(signal, social, env)['moved'])  # nothing left to move
 
 
+    def test_portal_screens_inside_the_app(self):
+        """Network (ask 2): the portal client is served under /network/, its preferences need a member's signed request,
+        and only the client's own network calls are passed on."""
+        import base64
+        import hashlib
+        import nostr
+        import portal_host
+        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        oldport, s.PORT = s.PORT, srv.server_port
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = f'http://127.0.0.1:{srv.server_port}/wizard-social/network'
+        owner = '1' * 63 + '2'
+        me = nostr.public_key(owner)
+        member = {'pubkey': me}
+
+        def signed(path, method='GET', body=b'', url=None):
+            tags = [['u', url or u + path], ['method', method], ['nonce', os.urandom(8).hex()]]
+            if body:
+                tags.append(['payload', hashlib.sha256(body).hexdigest()])
+            e = nostr.make_event(owner, 27235, tags)
+            return {'Authorization': 'Nostr ' + base64.b64encode(json.dumps(e).encode()).decode(), 'X-Network-Authorization': 'proof',
+                    **({'Content-Type': 'application/json'} if body else {})}
+
+        class Me:
+            status_code = 200
+
+            def json(self):
+                return {'member': member}
+        real = requests.request
+
+        def fake_request(method, url, **kw):
+            return Me() if url.endswith('/api/me') else real(method, url, **kw)
+        try:
+            cfg = requests.get(u + '/api/config').json()
+            self.assertEqual((cfg['proxy'], cfg['socket'], cfg['wizardAgent']), ('/network-api', '/relay', network.agent_pubkey(s)))
+            self.assertIn('Opening your network', requests.get(u + '/').text)
+            self.assertEqual(requests.get(u + '/app.js').status_code, 200)
+            self.assertEqual(requests.get(u + '/network-api/api/query').status_code, 404)  # only the client's own calls
+            self.assertEqual(requests.get(u + '/api/preferences').status_code, 401)
+            with patch.object(portal_host.requests, 'get', side_effect=lambda url, **kw: fake_request('GET', url, **kw)):
+                h = signed('/api/preferences')
+                self.assertEqual(requests.get(u + '/api/preferences', headers=h).json(), {'saved': []})
+                self.assertEqual(requests.get(u + '/api/preferences', headers=h).status_code, 401)  # never twice
+                body = json.dumps({'saved': ['a' * 64]}).encode()
+                self.assertEqual(requests.request('PUT', u + '/api/preferences', data=body, headers=signed('/api/preferences', 'PUT', body)).json()['saved'], ['a' * 64])
+                self.assertEqual(requests.get(u + '/api/preferences', headers=signed('/api/preferences')).json()['saved'], ['a' * 64])
+                wrong = signed('/api/preferences', url='https://evil.example/network/api/preferences')
+                self.assertEqual(requests.get(u + '/api/preferences', headers=wrong).status_code, 401)
+                member = {'pubkey': 'f' * 64}  # not this key's member: refused
+                self.assertEqual(requests.get(u + '/api/preferences', headers=signed('/api/preferences')).status_code, 401)
+        finally:
+            srv.shutdown()
+            s.PORT = oldport
+
     def test_http_routes_work_with_no_switch(self):
         srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
         port = srv.server_port

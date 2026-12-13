@@ -1,12 +1,12 @@
 """The invite-only Wizard Social network as one network in the feed (humanitylabs-org/wizard-social#7, ask 2).
 
 This app reads the network with its own agent key (kept in the data folder, never sent anywhere). The owner's own key
-stays where it is (their personal portal: Wizard Social never holds an owner's secret), and it signs one agent link
-(kind 10090, docs/CHANNELS.md) naming this key. An owner who had linked Wizard Signal needs no new link:
-move_from_signal.py brings that linked key and the portal address along. Anyone else enters their portal address in
-Network once and confirms the link there. The relay lets a linked agent read members and query events over
+signs one agent link (kind 10090, docs/CHANNELS.md) naming this key: the portal screens inside the app (Network,
+portal_host.py) do it by themselves once the owner is signed in there, so there is no separate step. An owner who had
+linked Wizard Signal is linked already: move_from_signal.py brings that linked key along. An owner who prefers their
+own personal portal can name it in Network and link there instead. The relay lets a linked agent read members and query events over
 NIP-98-signed HTTP; posts (kind 1) from the people in the owner's own follow list (kind 3) become the feed's
-"Wizard Social" network. Network also opens the portal itself (people, invites, your posts, identity).
+"Wizard Social" network.
 """
 import json
 import os
@@ -145,8 +145,6 @@ def connected(s, check=False):
     """True once the owner has linked this app's agent key. With check (the background loop), the answer is asked of the
     relay again every RECHECK seconds; page requests only read the last answer."""
     st = _state(s)
-    if not st.get('portal') and not st.get('owner'):
-        return False  # never set up: nothing to ask the relay
     if check and time.time() - (st.get('checked') or 0) > RECHECK:
         try:
             st = refresh(s)

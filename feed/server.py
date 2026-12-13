@@ -22,6 +22,7 @@ try:
 except ImportError:  # the stock Python image of an installed Wizard
     import httplite
     sys.modules['requests'] = httplite
+import portal_host  # noqa: E402
 import social_network as network  # noqa: E402
 import socialfeed  # noqa: E402
 
@@ -142,6 +143,15 @@ def init():
     apply_keys()
 
 
+def fetch_soon(network_id=None):
+    """Check now, in the background (Check now, or right after the owner's key linked this app)."""
+    me = sys.modules[__name__]
+    portal = wizard_social()
+    if portal:
+        socialfeed.wizard_social_follows(DATA, me)
+    threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, network_id, portal), name='social-fetch', daemon=True).start()
+
+
 def feed_loop():
     """Fetches each followed network when it is due (every 2 h by default). Its own thread: an Apify run takes minutes."""
     while not STOP.is_set():
@@ -239,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Robots-Tag', 'noindex, nofollow')
         self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; "
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; "
                          "media-src 'self' https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://www.tiktok.com; "
                          "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
         for k, v in (headers or {}).items():
@@ -273,8 +283,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, switches())
         if path == '/api/settings':
             return self.send(200, keys_status())
-        if path == '/api/network':
-            return self.send(200, network.status(sys.modules[__name__]))
+        if path == '/api/network':  # ?check=1: ask the relay now (the Network screen, after signing in there)
+            me = sys.modules[__name__]
+            if parse_qs(q).get('check') != ['1']:
+                return self.send(200, network.status(me))
+            st = network.refresh(me)
+            if st['linked']:
+                fetch_soon('wizard-social')
+            return self.send(200, st)
+        if path == '/network' or path.startswith('/network/'):
+            return self.portal('GET', path[len('/network'):])
         if path.startswith('/api/social-feed'):
             query = parse_qs(q)
 
@@ -298,9 +316,54 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {'error': 'Not found'})
         return self.send(200, file.read_bytes(), mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
 
+    def do_PUT(self):
+        path = self.route()[0]
+        if path.startswith('/network/'):
+            return self.portal('PUT', path[len('/network'):])
+        return self.send(405, {'error': 'Method not allowed'})
+
+    def portal(self, method, sub):
+        """The portal's own screens inside the app (portal_host.py). Every call that changes or reads owner data is
+        signed by the owner's key (NIP-98) and checked by the network itself, so a page of another origin gets nowhere."""
+        me = sys.modules[__name__]
+        try:
+            if sub == '/relay':
+                return portal_host.relay_socket(me, self)
+            raw = b''
+            if method != 'GET':
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 <= length <= 24000:
+                    raise ValueError('Request too large')
+                raw = self.rfile.read(length)
+            if sub.startswith('/network-api/'):
+                code, out = portal_host.forward(me, method, sub[len('/network-api'):], dict(self.headers), raw)
+                return self.send(code, out)
+            if sub == '/api/config' and method == 'GET':
+                return self.send(200, portal_host.config(me))
+            if sub == '/api/preferences':
+                pk = portal_host.member_of_request(me, self, sub, raw)
+                return self.send(200, portal_host.preferences(me, pk, json.loads(raw) if method == 'PUT' else None))
+            if sub.startswith('/api/'):
+                return self.send(404, {'error': 'Not available in the app'})  # link previews: the client shows plain links
+            name = sub.lstrip('/')
+            if method != 'GET' or name not in portal_host.STATIC:
+                return self.send(404, {'error': 'Not found'})
+            if sub == '':
+                return self.send(308, b'', 'text/plain', {'Location': BASE + '/network/'})
+            file = ROOT.parent / portal_host.STATIC[name]
+            if not file.exists():
+                return self.send(404, {'error': 'Not found'})
+            return self.send(200, file.read_bytes(), mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
+        except PermissionError as e:
+            return self.send(401, {'error': str(e)})
+        except ValueError as e:
+            return self.send(400, {'error': str(e)[:180]})
+
     def do_POST(self):
         origin, host = self.headers.get('Origin'), self.headers.get('Host', '')
         path = self.route()[0]
+        if path.startswith('/network/'):
+            return self.portal('POST', path[len('/network'):])
         if path == '/mcp':
             # The owner's agent through the Wizard gateway: any Host, but never a browser page of another origin.
             if (origin and origin.lower() not in trusted_origins()) or self.headers.get('Sec-Fetch-Site') == 'cross-site':
@@ -338,7 +401,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Unknown field')
                 return self.send(200, network.configure(sys.modules[__name__], data.get('portal', '')))
             if path == '/api/network/check':
-                return self.send(200, network.refresh(sys.modules[__name__]))
+                st = network.refresh(sys.modules[__name__])
+                if st['linked']:
+                    fetch_soon('wizard-social')
+                return self.send(200, st)
             me, net = sys.modules[__name__], data.get('network', '')
             if path == '/api/social-feed/view':
                 return self.send(200, {'network': remember_view(net)})
@@ -356,8 +422,7 @@ class Handler(BaseHTTPRequestHandler):
                 socialfeed.rank_soon(DATA, me)
                 return self.send(200, out)
             if path == '/api/social-feed/fetch':
-                threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, net or None, wizard_social()),
-                                 name='social-fetch', daemon=True).start()
+                fetch_soon(net or None)
                 return self.send(202, {'ok': True})
             return self.send(404, {'error': 'Not found'})
         except (ValueError, TypeError) as e:

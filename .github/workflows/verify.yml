@@ -14,6 +14,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node -e "import('./portal.mjs')"
       - run: npm run build
+      - name: The portal client built for the Wizard app (web/vendor) is up to date
+        run: git diff --exit-code -- web/vendor
       - run: npm test
       - run: node test/network.mjs
       - run: npm audit --omit=dev

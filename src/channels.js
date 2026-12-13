@@ -35,7 +35,10 @@ export function createChannels({events,mine,isMember,person,esc,short,sign,publi
  const active=()=>!!pending||myAgents().length>0;
  async function signReplacing(kind,tags,last){const t=Math.floor(Date.now()/1000);return sign({kind,content:'',tags,created_at:last?Math.max(t,last.created_at+1):t})}
  // Each key keeps the app it was linked for (third tag value); a new one is the app that asked (#link-app).
- async function setAgents(keys){const last=latestLink(mine()),label=k=>(last?.tags.find(t=>t[0]==='p'&&t[1]===k)||[])[2]||(k===pending?linkApp():'wizard-signal');await publish(await signReplacing(KIND.LINK,keys.map(k=>['p',k,label(k)]),last))}
+ async function setAgents(keys,added=pending,app=linkApp()){const last=latestLink(mine()),label=k=>(last?.tags.find(t=>t[0]==='p'&&t[1]===k)||[])[2]||(k===added?app:'wizard-signal');await publish(await signReplacing(KIND.LINK,keys.map(k=>['p',k,label(k)]),last))}
+ // The Wizard Social app on a Wizard links its own key once its owner is signed in there (wizard-social#7): no
+ // separate step. Call it only after the owner's current link list has loaded (EOSE), so no other link is lost.
+ async function ensureAgent(pk){if(!HEX.test(pk)||pk===mine()||myAgents().includes(pk))return false;await setAgents([...new Set([...myAgents(),pk])].slice(-4),pk,'wizard-social');return true}
  const linkApp=()=>sessionStorage.getItem('ws:link-app')==='wizard-social'?'wizard-social':'wizard-signal';
  function linkCard(){
   if(!pending)return '';
@@ -62,5 +65,5 @@ export function createChannels({events,mine,isMember,person,esc,short,sign,publi
    toast(action==='channel-sub'?'Subscribed. Your Signal agent picks it up on its next sync.':'Unsubscribed.');return render();
   }
  }
- return {active,content,act,filters:()=>[{kinds:[KIND.CHANNEL],limit:500},{kinds:[KIND.SUB],limit:500},{kinds:[KIND.FIND],limit:500}],hasPending:()=>!!pending};
+ return {active,content,act,ensureAgent,filters:()=>[{kinds:[KIND.CHANNEL],limit:500},{kinds:[KIND.SUB],limit:500},{kinds:[KIND.FIND],limit:500}],hasPending:()=>!!pending};
 }

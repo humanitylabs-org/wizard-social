@@ -10,7 +10,14 @@ mounts this repository read-only and runs `python feed/server.py` on the stock P
 X · Reddit · Bluesky · Mastodon · Wizard Social) and the agent-ranked feed that used to be Wizard Signal's Social tab
 (wizard-signal#22). Following holds who you follow per network and this app's provider keys (SocialData, Apify,
 YouTube Data API, Jev); MCP at `POST /mcp` offers `social_rules_get` / `social_rules_set`; `/api/switches` lists no
-switches (on for everyone). Data: `/data` (`social-feed.sqlite`, `keys.json`, `receipts/`, `social-agent.key`).
+switches (on for everyone). Data: `/data` (`social-feed.sqlite`, `keys.json`, `receipts/`, `social-agent.key`,
+`portal-preferences.json`).
+
+Network (`/network/`) is this repository's portal client built for the app (`web/vendor/wizard-social-network.js`,
+`npm run build`; CI fails when it drifts): people, invites, your posts and identity, with the owner's key in their
+browser as in a personal portal. `feed/portal_host.py` answers its `api/config` and `api/preferences` and passes its
+network calls and relay socket through to the network unchanged (still signed by the owner for the network's own
+address), so it also works in a sandboxed app window. Signed in, the client links the app's reading key (kind 10090).
 
 - Tests: `cd feed && SOCIAL_TEST_SCRATCH=$TMPDIR python3 -m unittest test_socialfeed` (synthetic providers only).
 - Run it like a box with fake providers: `python3 feed/qa_fake_server.py --port 19707` and the `SOCIAL_*` variables in

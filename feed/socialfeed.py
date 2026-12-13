@@ -469,12 +469,12 @@ def fetch_wizard_social(follows, since, receipt, server=None):
     except network.NetworkError as e:
         return [], [str(e)], 0.0
     receipt('social-wizard', {'people': len(people), 'returned': len(events)})
-    portal = network.status(server).get('portal', '')  # the posts live in the owner's portal: Open goes there
+    portal = network.status(server).get('portal', '')  # Open: the post in the owner's own portal, else in this app's Network
     posts = []
     for e in events:
         posts.append({'id': 'wizard-social:' + e['id'][:40], 'network': 'wizard-social', 'account': e['pubkey'],
                       'author': names.get(e['pubkey']) or e['pubkey'][:10], 'author_name': names.get(e['pubkey'], ''),
-                      'text': str(e.get('content', ''))[:2000], 'url': portal + '/' if portal else '', 'published_at': iso(e.get('created_at')), 'kind': 'post'})
+                      'text': str(e.get('content', ''))[:2000], 'url': portal + '/#post/' + e['id'] if portal else 'network/#post/' + e['id'], 'published_at': iso(e.get('created_at')), 'kind': 'post'})
     return posts, [], 0.0
 
 
