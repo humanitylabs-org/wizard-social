@@ -29,13 +29,15 @@ import socialfeed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
 STOP = threading.Event()
+WAKE = threading.Event()  # an import landed: the feed loop checks now instead of at its next 30-second tick
 STATIC = {'index.html', 'app.js', 'social.js', 'connect.js', 'feed.css', 'wizard-tokens.css', 'wizard-ui.css', 'standalone-tokens.css', 'boot.js',
-          'wizard-sheet.js', 'icon-192.png', 'icon-512.png'}
+          'wizard-sheet.js', 'icon.png', 'icon-192.png', 'icon-maskable.png', 'favicon.svg', 'favicon-32.png', 'manifest.webmanifest'}
+mimetypes.add_type('application/manifest+json', '.webmanifest')
 
 # ----- provider keys: the install form's values, replaced by what the owner saves in Following > Keys -----
 KEYS = {
@@ -153,6 +155,14 @@ def fetch_soon(network_id=None):
     threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, network_id, portal), name='social-fetch', daemon=True).start()
 
 
+def imported(out):
+    """A new import marks its network due (socialfeed.add_accounts); wake the feed loop so its posts show in seconds.
+    The loop does the fetch, never a second thread beside it, so a paid provider is never asked twice."""
+    if out.get('added'):
+        WAKE.set()
+    return out
+
+
 def feed_loop():
     """Fetches each followed network when it is due (every 2 h by default). Its own thread: an Apify run takes minutes."""
     while not STOP.is_set():
@@ -164,7 +174,8 @@ def feed_loop():
         if portal:
             socialfeed.wizard_social_follows(DATA, sys.modules[__name__])
         socialfeed.tick(DATA, sys.modules[__name__], portal)
-        STOP.wait(30)
+        WAKE.wait(30)
+        WAKE.clear()
 
 
 def last_view():
@@ -229,10 +240,7 @@ def tools():
 
 
 def connect_import(net, username=None, accounts=None):
-    out = connect.import_following(DATA, net, username=username, accounts=accounts, receipt=receipt)
-    if out.get('added'):
-        fetch_soon(net)  # the feed fills while the Connect screen is still open
-    return out
+    return imported(connect.import_following(DATA, net, username=username, accounts=accounts, receipt=receipt))
 
 
 def mcp_call(name, args):
@@ -474,17 +482,15 @@ class Handler(BaseHTTPRequestHandler):
                     if net not in connect.SIGNIN:
                         raise ValueError('Unknown network')
                     out = connect.signin_finish(DATA, net) or {'network': net, 'waiting': False, 'gone': True}
-                    if out.get('added'):
-                        fetch_soon(net)
-                    return self.send(200, out)
+                    return self.send(200, imported(out))
                 return self.send(200, connect_import(net, data.get('username'), data.get('accounts')))
             if path == '/api/social-feed/view':
                 return self.send(200, {'network': remember_view(net)})
             if path == '/api/social-feed/import':
                 if set(data) - {'network', 'text', 'handle', 'google'}:
                     raise ValueError('Unknown field')
-                return self.send(200, socialfeed.import_follows(DATA, net, text=data.get('text'), handle=data.get('handle'),
-                                                                google=data.get('google') is True))
+                return self.send(200, imported(socialfeed.import_follows(DATA, net, text=data.get('text'), handle=data.get('handle'),
+                                                                         google=data.get('google') is True)))
             if path == '/api/social-feed/account':
                 return self.send(200, socialfeed.set_account(DATA, net, data.get('account'), data.get('enabled')))
             if path == '/api/social-feed/interval':
@@ -520,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('The upload stopped before the end. Please retry.')
                         f.write(chunk)
                         left -= len(chunk)
-                return self.send(200, socialfeed.import_follows(DATA, net, upload=tmp, filename=name))
+                return self.send(200, imported(socialfeed.import_follows(DATA, net, upload=tmp, filename=name)))
             finally:
                 tmp.unlink(missing_ok=True)
         except ValueError as e:

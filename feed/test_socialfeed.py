@@ -76,7 +76,7 @@ class SocialFeedTests(unittest.TestCase):
         connect._MESSENGER.update(at=0.0, value={})
         grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), f'http://127.0.0.1:{self.fake.server_port}')
         qa_fake_social.GOOGLE.update(allowed=False, requests=[])
-        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'fetch_soon') as soon:
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out) as soon:
             off = s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'social_connect_status', 'arguments': {}}})
             self.assertEqual(off['error']['code'], -32602)  # off: the tools are not there
             connect.set_switch(s.DATA, True)
@@ -90,7 +90,7 @@ class SocialFeedTests(unittest.TestCase):
             # X: no username needed, read through SocialData (two pages), and the feed is asked to fetch at once
             x = self.mcp_tool('social_import_following', {'network': 'x'})
             self.assertEqual((x['added'], x['total'], x['handle']), (3, 3, 'fixture_me'))
-            soon.assert_called_with('x')
+            self.assertEqual((soon.call_args[0][0]['network'], soon.call_args[0][0]['added']), ('x', 3))  # wakes the feed loop
             self.assertEqual(self.mcp_tool('social_import_following', {'network': 'x'})['added'], 0)
             self.assertEqual({n['id']: n for n in connect.status(s.DATA)['networks']}['x']['label'], 'Connected · 3 accounts')
             # YouTube: the first tap asks for the Google permission once; the next one imports
@@ -121,7 +121,7 @@ class SocialFeedTests(unittest.TestCase):
         base = f'http://127.0.0.1:{self.fake.server_port}'
         grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
         qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0)
-        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'fetch_soon') as soon:
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out) as soon:
             connect.set_switch(s.DATA, True)
             first = self.mcp_tool('social_import_following', {'network': 'instagram'})
             self.assertEqual((first['needs'], first['handoff_url']), ('signin', base + '/browser/handoff/#fixture'))
@@ -146,7 +146,7 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['needs'], 'signin')
             qa_fake_social.BROWSER['done'] = True
             self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['added'], 2)
-            soon.assert_called_with('reddit')
+            self.assertEqual((soon.call_args[0][0]['network'], soon.call_args[0][0]['added']), ('reddit', 2))
 
     def test_youtube_subscriptions_come_through_the_google_app(self):
         no_google = patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')})
@@ -533,6 +533,72 @@ class SocialFeedTests(unittest.TestCase):
         finally:
             srv.shutdown()
             s.PORT = oldport
+
+    def test_import_wakes_the_feed_loop_and_its_posts_show_in_seconds(self):
+        """wizard-social#10 ask 4: an import starts its fetch at once, not at the loop's next 30-second tick."""
+        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        oldport, s.PORT = s.PORT, srv.server_port
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = f'http://127.0.0.1:{srv.server_port}/wizard-social'
+        h = {'Origin': f'http://127.0.0.1:{srv.server_port}', 'Content-Type': 'application/json'}
+        s.WAKE.clear()
+        try:
+            self.assertEqual(requests.post(u + '/api/social-feed/import', json={'network': 'x', 'text': 'fixture_x_gus'}, headers=h).json()['added'], 1)
+            self.assertTrue(s.WAKE.is_set())
+            s.WAKE.clear()
+            again = requests.post(u + '/api/social-feed/import', json={'network': 'x', 'text': 'fixture_x_gus'}, headers=h).json()
+            self.assertEqual(again['added'], 0)
+            self.assertFalse(s.WAKE.is_set())  # nothing new: no extra paid fetch
+            ticks = []
+            with patch.object(s.socialfeed, 'tick', side_effect=lambda *a: ticks.append(time.time())), \
+                    patch.object(s.network, 'connected', return_value=False):
+                s.WAKE.clear()
+                loop = threading.Thread(target=s.feed_loop, daemon=True)
+                loop.start()
+                time.sleep(0.3)
+                self.assertEqual(len(ticks), 1)
+                s.WAKE.set()  # what an import does
+                time.sleep(0.5)
+                self.assertEqual(len(ticks), 2)  # checked now, not 30 s later
+                s.STOP.set()
+                s.WAKE.set()
+                loop.join(5)
+                s.STOP.clear()
+        finally:
+            srv.shutdown()
+            s.PORT = oldport
+
+    def test_feed_says_a_fetch_is_running_until_the_imported_posts_are_in(self):
+        """wizard-social#10 ask 4: the page keeps refreshing while `fetching` names the network, so new posts show."""
+        sf.import_follows(s.DATA, 'bluesky', handle='me.bsky.social')
+        d = sf.feed(s.DATA, 'all')
+        self.assertEqual((d['fetching'], d['items']), (['bluesky'], []))
+        self.assertTrue({n['id']: n for n in d['networks']}['bluesky']['fetching'])
+        self.assertEqual(sf.feed(s.DATA, 'bluesky')['fetching'], ['bluesky'])
+        self.assertEqual(sf.feed(s.DATA, 'reddit')['fetching'], [])
+        sf.tick(s.DATA, s)
+        d = sf.feed(s.DATA, 'all')
+        self.assertEqual(d['fetching'], [])
+        self.assertTrue(d['items'])
+
+    def test_sigil_icon_everywhere_and_no_letter_placeholder(self):
+        """wizard-social#10 ask 5: the house `social` sigil (hue 322) is the app icon, favicon and manifest icon."""
+        root = Path(s.ROOT).parent
+        md = (root / 'wizard.md').read_text()
+        self.assertIn('icon: feed/static/icon.png', md)
+        static = Path(s.ROOT) / 'static'
+        for name in ('icon.png', 'icon-192.png', 'icon-maskable.png', 'favicon.svg', 'favicon-32.png', 'manifest.webmanifest'):
+            self.assertIn(name, s.STATIC)
+            self.assertTrue((static / name).exists(), name)
+        self.assertEqual((static / 'icon.png').read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+        manifest = json.loads((static / 'manifest.webmanifest').read_text())
+        self.assertEqual({i['src'] for i in manifest['icons']}, {'icon-192.png', 'icon.png', 'icon-maskable.png'})
+        self.assertIn('maskable', [i['purpose'] for i in manifest['icons']])
+        self.assertIn('href="favicon.svg"', (static / 'index.html').read_text())
+        self.assertIn('fill="oklch(0.79 ', (static / 'favicon.svg').read_text())  # the app colour, hue 322 (palette.tone)
+        self.assertIn(' 322)"', (static / 'favicon.svg').read_text())
+        for f in (static / 'index.html', static / 'network.html', root / 'src' / 'icon.svg', root / 'src' / 'app.js'):
+            self.assertNotIn('>w.<', f.read_text(), f)
 
 
 if __name__ == '__main__':
