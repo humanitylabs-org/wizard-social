@@ -476,6 +476,19 @@ class SocialFeedTests(unittest.TestCase):
             srv.shutdown()
             s.PORT = oldport
 
+    def test_feed_says_a_fetch_is_running_until_the_imported_posts_are_in(self):
+        """wizard-social#10 ask 4: the page keeps refreshing while `fetching` names the network, so new posts show."""
+        sf.import_follows(s.DATA, 'bluesky', handle='me.bsky.social')
+        d = sf.feed(s.DATA, 'all')
+        self.assertEqual((d['fetching'], d['items']), (['bluesky'], []))
+        self.assertTrue({n['id']: n for n in d['networks']}['bluesky']['fetching'])
+        self.assertEqual(sf.feed(s.DATA, 'bluesky')['fetching'], ['bluesky'])
+        self.assertEqual(sf.feed(s.DATA, 'reddit')['fetching'], [])
+        sf.tick(s.DATA, s)
+        d = sf.feed(s.DATA, 'all')
+        self.assertEqual(d['fetching'], [])
+        self.assertTrue(d['items'])
+
     def test_sigil_icon_everywhere_and_no_letter_placeholder(self):
         """wizard-social#10 ask 5: the house `social` sigil (hue 322) is the app icon, favicon and manifest icon."""
         root = Path(s.ROOT).parent
