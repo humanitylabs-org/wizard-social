@@ -20,3 +20,5 @@ jobs:
       - name: Wizard app feed (wizard-social#7), standard library only like a box
         working-directory: feed
         run: SOCIAL_TEST_SCRATCH=$RUNNER_TEMP python3 -W ignore -m unittest test_socialfeed
+      - name: A fixture follow's post on the Wizard Social network reaches the feed (real worker in workerd)
+        run: python3 feed/qa_feed_network.py

@@ -22,6 +22,7 @@ try:
 except ImportError:  # the stock Python image of an installed Wizard
     import httplite
     sys.modules['requests'] = httplite
+import social_network as network  # noqa: E402
 import socialfeed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
@@ -127,11 +128,10 @@ def receipt(provider, key, data):
 
 
 def wizard_social():
-    """The invite-only network, read with this app's own agent key once the owner has signed in here (network.py)."""
+    """The invite-only network is in the feed once the owner has linked this app's agent key (social_network.py)."""
     try:
-        import network
         return network.connected(sys.modules[__name__])
-    except ImportError:
+    except Exception:  # noqa: BLE001 - an unreadable key file or state never stops the feed
         return False
 
 
@@ -146,7 +146,10 @@ def feed_loop():
     """Fetches each followed network when it is due (every 2 h by default). Its own thread: an Apify run takes minutes."""
     while not STOP.is_set():
         apply_keys()  # keys saved by the page, or moved in from Signal by move_from_signal.py
-        portal = wizard_social()
+        try:
+            portal = network.connected(sys.modules[__name__], check=True)
+        except Exception:  # noqa: BLE001
+            portal = False
         if portal:
             socialfeed.wizard_social_follows(DATA, sys.modules[__name__])
         socialfeed.tick(DATA, sys.modules[__name__], portal)
@@ -270,6 +273,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, switches())
         if path == '/api/settings':
             return self.send(200, keys_status())
+        if path == '/api/network':
+            return self.send(200, network.status(sys.modules[__name__]))
         if path.startswith('/api/social-feed'):
             query = parse_qs(q)
 
@@ -328,6 +333,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {'error': 'Unknown switch'})
             if path == '/api/settings':
                 return self.send(200, save_keys(data.get('keys')))
+            if path == '/api/network':
+                if set(data) - {'portal'}:
+                    raise ValueError('Unknown field')
+                return self.send(200, network.configure(sys.modules[__name__], data.get('portal', '')))
+            if path == '/api/network/check':
+                return self.send(200, network.refresh(sys.modules[__name__]))
             me, net = sys.modules[__name__], data.get('network', '')
             if path == '/api/social-feed/view':
                 return self.send(200, {'network': remember_view(net)})

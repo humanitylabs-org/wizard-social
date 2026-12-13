@@ -13,7 +13,7 @@ from unittest.mock import patch
 import server as s  # puts httplite in place of requests on a stock Python
 import requests
 
-import network
+import social_network as network
 import qa_fake_server
 import qa_fake_social
 import safeguards
@@ -256,6 +256,33 @@ class SocialFeedTests(unittest.TestCase):
         self.assertIn('wizard-social', d['switcher'])
         self.assertIn('Hello from a friend', [x['text'] for x in sf.feed(s.DATA, 'all', portal=True)['items']])
 
+    def test_network_setup_with_the_owners_portal(self):
+        from http.server import BaseHTTPRequestHandler
+
+        class Portal(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({'name': 'Wizard Social', 'networkApi': 'http://127.0.0.1:9', 'protocol': 1}).encode()
+                self.send_response(200 if self.path == '/api/config' else 404)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        portal = ThreadingHTTPServer(('127.0.0.1', 0), Portal)
+        threading.Thread(target=portal.serve_forever, daemon=True).start()
+        try:
+            origin = f'http://127.0.0.1:{portal.server_port}'
+            with self.assertRaises(ValueError):
+                network.configure(s, 'https://user:pw@example.com/path')
+            st = network.configure(s, origin)  # the relay at :9 does not answer: not linked, and it says so
+            self.assertEqual((st['portal'], st['network'], st['linked']), (origin, 'http://127.0.0.1:9', False))
+            self.assertEqual(st['link_url'], f"{origin}/#link-agent={st['agent_pubkey']}")
+            self.assertTrue(st['error'])
+            self.assertFalse(s.wizard_social())
+        finally:
+            portal.shutdown()
+
     def test_spread_at_most_n_in_a_row(self):
         items = [{'network': 'x', 'account': 'a'}] * 5 + [{'network': 'x', 'account': 'b'}] * 2
         out = sf.spread(items, 2)
@@ -290,6 +317,13 @@ class SocialFeedTests(unittest.TestCase):
         sf.set_interval(signal, 'reddit', 3600)
         sf.tick(signal, s)
         s.DATA = social
+        import nostr
+        import sqlite3
+        nostr.load_or_create_key(signal / 'social-agent.key')  # Signal was linked to the owner's portal
+        with sqlite3.connect(signal / 'signal.sqlite') as c:
+            c.execute('CREATE TABLE preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+            c.execute("INSERT INTO preferences VALUES ('social', ?)", (json.dumps({'portal': 'https://me.example', 'network': 'https://net.example',
+                                                                                  'owner': 'a' * 64, 'owner_name': 'Me'}),))
         env = Path(self.tmp.name) / 'app.env'
         env.write_text('SOCIALDATA_API_KEY=sd-signal\nAPIFY_TOKEN="ap-signal"\nOTHER=x\n')
         first = mv.move(signal, social, env)
@@ -300,9 +334,15 @@ class SocialFeedTests(unittest.TestCase):
         self.assertEqual({n['id']: n['interval_seconds'] for n in sf.networks(social)}['reddit'], 3600)
         self.assertEqual(first['keys_added'], ['APIFY_TOKEN', 'SOCIALDATA_API_KEY'])
         self.assertEqual(json.loads((social / 'keys.json').read_text())['APIFY_TOKEN'], 'ap-signal')
+        self.assertTrue(first['network_link'])  # the Wizard Social network needs no new link
+        self.assertEqual((social / 'social-agent.key').read_text(), (signal / 'social-agent.key').read_text())
+        st = network.status(s)
+        self.assertEqual((st['linked'], st['portal'], st['network']), (True, 'https://me.example', 'https://net.example'))
+        self.assertTrue(s.wizard_social())
         again = mv.move(signal, social, env, delete_source=True)
         self.assertEqual(again['added'], {'follows': 0, 'posts': 0, 'scores': 0, 'runs': 0})
         self.assertEqual(again['keys_added'], [])
+        self.assertFalse(again['network_link'])  # already linked here: kept
         self.assertEqual(again['wizard_social'], first['wizard_social'])
         self.assertTrue(again['deleted_from_signal'])
         self.assertFalse((signal / 'social-feed.sqlite').exists())

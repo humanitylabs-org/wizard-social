@@ -130,7 +130,7 @@ def provider(network, portal=False):
     if network in ('instagram', 'tiktok'):
         return bool(os.environ.get('APIFY_TOKEN')), 'Add an Apify token in Wizard Social’s settings (Following).'
     if network == 'wizard-social':
-        return bool(portal), 'Open Network in Wizard Social and sign in once: your feed then reads the people you follow there.'
+        return bool(portal), 'Open Network in Wizard Social and link it once: your feed then reads the people you follow there.'
     return True, ''  # YouTube feeds, Reddit RSS, Bluesky and Mastodon are free public feeds
 
 
@@ -462,18 +462,19 @@ def fetch_tiktok(follows, since, receipt, state):
 
 def fetch_wizard_social(follows, since, receipt, server=None):
     """Posts (kind 1) from the people the owner follows on Wizard Social (their own kind 3 list), read with this app's
-    own linked agent key (network.py). Names come from the network's member list."""
-    import network
+    own linked agent key (social_network.py). Names come from the network's member list."""
+    import social_network as network
     try:
         events, names, people = network.posts(server, since)
     except network.NetworkError as e:
         return [], [str(e)], 0.0
     receipt('social-wizard', {'people': len(people), 'returned': len(events)})
+    portal = network.status(server).get('portal', '')  # the posts live in the owner's portal: Open goes there
     posts = []
     for e in events:
         posts.append({'id': 'wizard-social:' + e['id'][:40], 'network': 'wizard-social', 'account': e['pubkey'],
                       'author': names.get(e['pubkey']) or e['pubkey'][:10], 'author_name': names.get(e['pubkey'], ''),
-                      'text': str(e.get('content', ''))[:2000], 'url': '', 'published_at': iso(e.get('created_at')), 'kind': 'post'})
+                      'text': str(e.get('content', ''))[:2000], 'url': portal + '/' if portal else '', 'published_at': iso(e.get('created_at')), 'kind': 'post'})
     return posts, [], 0.0
 
 
