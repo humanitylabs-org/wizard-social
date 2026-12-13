@@ -186,6 +186,16 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(connect.import_following(s.DATA, 'youtube')['added'], 2)  # the fake's request stands in for Allow
             self.assertNotIn('needs', yt())  # imported: the tap imports again, no Allow first
 
+    def test_connect_status_names_the_shell_for_opening_the_google_app(self):
+        """wizard-social#17: on a box that gives this app its own https://<box>:<port>, the Google app is not at
+        ../wizard-google/; the screen opens it through the shell, which wam lists first in WIZARD_TRUSTED_ORIGINS."""
+        with patch.dict(os.environ, {'WIZARD_TRUSTED_ORIGINS': 'https://box.example.ts.net:8443,https://box.example.ts.net:9297,http://127.0.0.1:9297'}):
+            self.assertEqual(s.shell_origin(), 'https://box.example.ts.net:8443')
+        with patch.dict(os.environ, {'WIZARD_TRUSTED_ORIGINS': 'http://127.0.0.1:9297'}):
+            self.assertIsNone(s.shell_origin())  # no https shell: the screen keeps ../wizard-google/
+        with patch.dict(os.environ, {'WIZARD_TRUSTED_ORIGINS': ''}):
+            self.assertIsNone(s.shell_origin())
+
     def test_signin_viewer_is_served_under_social_own_address(self):
         """wizard-social#17: an owner gateway that allowlists /browser/ answered the Browser app's own link with
         "Box-only API"; Wizard Social passes only /handoff/ through to the Browser app (page, Done, websocket)."""

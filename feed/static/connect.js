@@ -74,7 +74,9 @@ window.ConnectUI=(()=>{
   // When it can't open (the tap went stale during the round trip, an older Wizard, a plain browser tab) this sheet's
   // one Allow button asks again with a fresh tap, else opens the Google app's own "Waiting for you" inside Wizard;
   // the import then comes in by itself while the sheet is open (wizard-social#17: never a dead end).
-  const GOOGLE=new URL('../wizard-google/',location.href).href; // the Google app sits beside this one (/wizard-google/)
+  // Where the Google app is: beside this one on a gateway that routes apps by path (/wizard-social/ -> /wizard-google/,
+  // its exact step via ?start=), else (this app on its own https://<box>:<port>) opened by id through the Wizard shell.
+  const google=(start='')=>location.pathname.startsWith('/wizard-social/')||!st?.shell?new URL('../wizard-google/'+start,location.href).href:st.shell+'/wizard-os-home/?open=wizard-google';
   const askAllow=()=>(window.WizardApp?.access?.allow?.({app:'wizard-google'})||Promise.resolve('unavailable')).catch(()=>'unavailable');
   async function allow(r){const v=await askAllow();
     if(v==='allowed'||v==='nothing_waiting')return run('youtube',{}); // nothing_waiting: already allowed, or a new request
@@ -83,12 +85,12 @@ window.ConnectUI=(()=>{
     importWhileOpen()}
   // Google has not been allowed YouTube on the owner's account yet: the button opens the Google app straight at its
   // one "Switch on YouTube" step (?start=service, wizard-google), which runs Google's consent; the import then runs here.
-  function scope(r){openSheet('Switch on YouTube',`<p class="social-note">Your Google account has not allowed YouTube yet. Tap the button, then allow YouTube once; your subscriptions then come in here by themselves.</p><div class="wz-actions"><a class="wz-button" href="${esc(GOOGLE+'?start=service&service=youtube')}" target="_blank" rel="noopener">Switch on YouTube</a></div>`,r.network);importWhileOpen()}
+  function scope(r){openSheet('Switch on YouTube',`<p class="social-note">Your Google account has not allowed YouTube yet. Tap the button, then allow YouTube once; your subscriptions then come in here by themselves.</p><div class="wz-actions"><a class="wz-button" href="${esc(google('?start=service&service=youtube'))}" target="_blank" rel="noopener">Switch on YouTube</a></div>`,r.network);importWhileOpen()}
   function importWhileOpen(){clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>100){clearInterval(openSheet.t);return}try{const x=await api('connect/import',{network:'youtube'},{timeout:60000});if(!x.needs){clearInterval(openSheet.t);closeSheet();toast(added(x));await load();paint();watch()}}catch{}},3000)}
   async function allowAgain(){const v=await askAllow();
     if(v==='allowed'||v==='nothing_waiting'){closeSheet();return run('youtube',{})}
     if(v==='not_now')return toast('Not allowed yet. Tap Allow when you are ready.');
-    const a=document.createElement('a');a.href=GOOGLE;a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove(); // Wizard opens it as its app
-    note('In the Google app, allow Wizard Social under Waiting for you. Your subscriptions then come in here by themselves.',true)}
+    const a=document.createElement('a');a.href=google();a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove(); // Wizard opens it as its app
+    note('The Google app is open: tap Allow under Waiting for you, at the top. Your subscriptions then come in here by themselves.',true)}
   return {load,paint,get on(){return on},get status(){return st}}
 })();
