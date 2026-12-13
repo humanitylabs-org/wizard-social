@@ -72,6 +72,7 @@ class SocialFeedTests(unittest.TestCase):
 
     def test_connect_screen_finds_handles_and_imports_in_one_tap(self):
         import connect
+        connect._MESSENGER.update(at=0.0, value={})
         grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), f'http://127.0.0.1:{self.fake.server_port}')
         qa_fake_social.GOOGLE.update(allowed=False, requests=[])
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'fetch_soon') as soon:

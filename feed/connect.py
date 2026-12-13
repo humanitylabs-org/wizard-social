@@ -15,6 +15,7 @@ Read-only everywhere: nothing here signs in, follows, likes or posts. Standard l
 import os
 import re
 import threading
+import time
 from urllib.parse import quote
 
 import socialfeed as sf
@@ -53,12 +54,22 @@ def set_switch(data_dir, on):
 
 
 # ----- the owner's own handles the box already knows -----
+_MESSENGER = {'at': 0.0, 'value': {}}
+
+
 def messenger_handles():
     """{network: username} of the accounts the owner signed in to in Messenger (its read-only own-accounts list).
-    Empty when Messenger is not installed, not granted or older than that list."""
+    Empty when Messenger is not installed, not granted or older than that list. Asked at most once a minute."""
     end, grant = sf.app_link(MESSENGER_APP)
     if not end:
         return {}
+    if time.time() - _MESSENGER['at'] < 60:
+        return _MESSENGER['value']
+    _MESSENGER.update(at=time.time(), value=_messenger_ask(end, grant))
+    return _MESSENGER['value']
+
+
+def _messenger_ask(end, grant):
     try:
         r = requests.get(end + MESSENGER_PATH, headers={'X-Wizard-Grant': grant, 'Accept': 'application/json'}, timeout=8)
         d = r.json() if r.status_code == 200 else {}

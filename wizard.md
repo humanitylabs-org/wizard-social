@@ -29,7 +29,7 @@ view:
   port: 9197
 provides: [social-feed]
 system: false
-uses: [wizard-google]
+uses: [wizard-google, messenger]
 needs: []
 health: /healthz
 switches:
