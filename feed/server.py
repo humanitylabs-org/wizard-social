@@ -332,6 +332,8 @@ class Handler(BaseHTTPRequestHandler):
         path, q = self.route()
         if path == '':
             return self.send(308, b'', 'text/plain', {'Location': BASE + '/'})
+        if path == '/handoff' or path.startswith('/handoff/'):  # the Browser app's sign-in viewer (wizard-social#17)
+            return self.handoff(path, q)
         if path == '/healthz':
             return self.send(200, {'ok': True, 'app': 'wizard-social', 'version': VERSION})
         if path == '/api/switches':
@@ -378,6 +380,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/network/'):
             return self.portal('PUT', path[len('/network'):])
         return self.send(405, {'error': 'Method not allowed'})
+
+    def handoff(self, path, q):
+        return portal_host.handoff(socialfeed.app_link(connect.BROWSER_APP)[0], self, self.command, path, q)
 
     def portal(self, method, sub):
         """The portal's own screens inside the app (portal_host.py). Every call that changes or reads owner data is
@@ -436,6 +441,8 @@ class Handler(BaseHTTPRequestHandler):
         if host.lower() not in trusted_hosts() or (origin and origin.lower() not in trusted_origins()) or \
                 self.headers.get('Sec-Fetch-Site') == 'cross-site':
             return self.send(403, {'error': 'Origin not allowed'})
+        if path == '/handoff' or path.startswith('/handoff/'):  # Done and the phone controls of the sign-in viewer
+            return self.handoff(path, self.route()[1])
         if path == '/api/social-feed/upload':
             return self.upload()
         if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':

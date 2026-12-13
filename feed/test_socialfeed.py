@@ -121,14 +121,16 @@ class SocialFeedTests(unittest.TestCase):
         qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0)
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out) as soon:
             first = self.mcp_tool('social_import_following', {'network': 'instagram'})
-            self.assertEqual((first['needs'], first['handoff_url']), ('signin', base + '/browser/handoff/#fixture'))
+            self.assertEqual((first['needs'], first['handoff_url']), ('signin', '/browser/handoff/#fixturefixture0001'))
+            # The screen opens the viewer under Wizard Social's own address, never the gateway's /browser/ route
+            self.assertEqual(first['view_url'], 'handoff/#fixturefixture0001')
             self.assertEqual(qa_fake_social.BROWSER['page'], 'https://www.instagram.com/fixture_me_ig/following/')
             # The owner is still signing in: the same sign-in, no new link and nothing read yet
             wait = self.mcp_tool('social_import_following', {'network': 'instagram'})
-            self.assertEqual((wait['waiting'], wait['handoff_url']), (True, first['handoff_url']))  # same link again
+            self.assertEqual((wait['waiting'], wait['handoff_url'], wait['view_url']), (True, first['handoff_url'], first['view_url']))  # same link again
             self.assertEqual(qa_fake_social.BROWSER['reads'], 0)
             # The owner taps Done in the viewer; the sheet's next ask reads the page once and imports it
-            urllib.request.urlopen(urllib.request.Request(base + '/browser/handoff/done', data=b'{}', method='POST'))
+            urllib.request.urlopen(urllib.request.Request(base + '/handoff/done', data=b'{}', method='POST'))
             done = connect.signin_finish(s.DATA, 'instagram')
             self.assertEqual((done['added'], done['total']), (3, 3))  # /explore/ and the owner themself are not accounts
             self.assertEqual(sorted(a['account'] for a in sf.accounts(s.DATA, 'instagram')), qa_fake_social.IG_ACCOUNTS)
@@ -167,6 +169,55 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(names['UCfixture000000000000001'], 'FAKE fixturechan')
             with self.assertRaisesRegex(ValueError, 'Only YouTube'):
                 sf.import_follows(s.DATA, 'x', google=True)
+
+    def test_youtube_waiting_allow_is_remembered_for_the_next_tap(self):
+        """wizard-social#17: the tile's next tap asks Wizard's Allow sheet first; a missing YouTube permission is its own need."""
+        import connect
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), f'http://127.0.0.1:{self.fake.server_port}')
+        yt = lambda: {n['id']: n for n in connect.status(s.DATA)['networks']}['youtube']
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}):
+            self.assertNotIn('needs', yt())
+            with patch.object(sf, 'google_subscriptions', side_effect=ValueError('In the Google app, switch on YouTube for your account, then tap Import from Google again.')):
+                self.assertEqual(connect.import_following(s.DATA, 'youtube')['needs'], 'google_scope')
+            self.assertEqual(yt()['needs'], 'google_scope')
+            qa_fake_social.GOOGLE.update(allowed=False, requests=[])
+            self.assertEqual(connect.import_following(s.DATA, 'youtube')['needs'], 'allow')
+            self.assertEqual(yt()['needs'], 'allow')
+            self.assertEqual(connect.import_following(s.DATA, 'youtube')['added'], 2)  # the fake's request stands in for Allow
+            self.assertNotIn('needs', yt())  # imported: the tap imports again, no Allow first
+
+    def test_signin_viewer_is_served_under_social_own_address(self):
+        """wizard-social#17: an owner gateway that allowlists /browser/ answered the Browser app's own link with
+        "Box-only API"; Wizard Social passes only /handoff/ through to the Browser app (page, Done, websocket)."""
+        import socket
+        base = f'http://127.0.0.1:{self.fake.server_port}'
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
+        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        oldport, s.PORT = s.PORT, srv.server_port
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = f'http://127.0.0.1:{srv.server_port}/wizard-social'
+        qa_fake_social.BROWSER.update(session=None, done=False, page='https://www.instagram.com/x/following/', reads=0)
+        try:
+            with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}):
+                page = requests.get(u + '/handoff/')
+                self.assertEqual(page.status_code, 200)
+                self.assertIn('Done, give it back', page.text)
+                self.assertEqual(requests.post(u + '/handoff/done', data=b'{}').json(), {'ok': True, 'owner_done': True})
+                self.assertTrue(qa_fake_social.BROWSER['done'])
+                for bad in ('/handoff/../consumer/v1/handoff', '/handoff//json', '/handoffx', '/handoff/%2e%2e/json'):
+                    with socket.create_connection(('127.0.0.1', srv.server_port)) as c:  # raw: no client-side path cleanup
+                        c.sendall(f'GET /wizard-social{bad} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n'.encode())
+                        self.assertIn(b' 404 ', c.recv(4096).split(b'\r\n')[0] + b' ', bad)
+                # The websocket upgrade passes through (the fake answers it as a plain 404; the request reached it)
+                with socket.create_connection(('127.0.0.1', srv.server_port)) as c:
+                    c.sendall(b'GET /wizard-social/handoff/websockify HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n'
+                              b'Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
+                    self.assertTrue(c.recv(4096).startswith(b'HTTP/1.'))
+            with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')}):
+                self.assertEqual(requests.get(u + '/handoff/').status_code, 404)  # no Browser app on this Wizard
+        finally:
+            s.PORT = oldport
+            srv.shutdown()
 
     def test_instagram_download_import_merges_without_duplicates(self):
         first = self.upload('instagram-download.zip')

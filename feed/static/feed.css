@@ -112,3 +112,13 @@ body.social-viewer-open { overflow: hidden; }
 .social-connect-sheet .social-import { display: flex; gap: var(--wz-space-2); }
 .social-connect-sheet .social-import .wz-field { flex: 1; min-width: 0; }
 .social-signin-frame { display: block; width: 100%; height: min(70vh, 640px); border: 0; border-radius: var(--wz-radius, 12px); background: var(--paper-2, transparent); }
+
+/* A button that waits on the box (working() in app.js, wizard-social#17): a spinner in the button's own colour. */
+.social-spinner { display: inline-block; inline-size: 1em; block-size: 1em; margin-inline-end: .45em; vertical-align: -.15em;
+  border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: social-spin .75s linear infinite; }
+.wz-icon-button > .social-spinner { margin: 0; }
+[aria-busy="true"]:is(button, label) { cursor: progress; }
+button[aria-busy="true"]:disabled { opacity: .85; }
+.social-note[role="status"] { display: flex; align-items: center; }
+@keyframes social-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .social-spinner { animation-duration: 2s; } }
