@@ -47,10 +47,17 @@ window.ConnectUI=(()=>{
     if(r.needs==='username')return openSheet(`Your ${n} username`,`<p class="social-note">Once. Your Wizard reads who you follow from the public list and remembers it.</p><form class="social-import"><input class="wz-field" name="username" autocomplete="username" spellcheck="false" placeholder="${r.network==='mastodon'?'you@mastodon.social':r.network==='bluesky'?'you.bsky.social':'@username'}" aria-label="Your ${esc(n)} username"><button class="wz-button" type="submit">Import</button></form>`,r.network);
     if(r.needs==='key'){toast(r.message);opts.more=true;return paint()}
     if(r.needs==='google')return openSheet('Connect Google first',`<p class="social-note">${esc(r.message)} Then tap YouTube again.</p>`,r.network);
-    if(r.needs==='allow'){openSheet('Allow YouTube',`<p class="social-note">Wizard Social reads only the list of channels you subscribe to, through your Google app. It asked the Google app for this once; allow it there and your subscriptions come in here by themselves.</p>`,r.network);
-      clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>40){clearInterval(openSheet.t);return}try{const x=await api('connect/import',{network:'youtube'},{timeout:60000});if(!x.needs){clearInterval(openSheet.t);closeSheet();toast(added(x));await load();paint();watch()}}catch{}},3000);return}
+    if(r.needs==='allow')return allow(r);
     if(r.needs==='signin'){const link=safe(r.handoff_url),page=safe(r.page);
       return openSheet(`Sign in to ${n}`,`<p class="social-note">${n} shows who you follow only to you. ${link?'Sign in yourself in your Wizard’s private browser; your agent then reads your following page once.':'Sign in on '+esc(n)+' yourself; your agent then reads your following page once.'} Read-only: no likes, follows or posts.</p>${r.handle?`<p class="social-note">Found you as ${esc(r.network==='reddit'?r.handle:'@'+r.handle)}.</p>`:''}<div class="wz-actions">${link?`<a class="wz-button" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Sign in</a>`:page?`<a class="wz-button quiet" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Open ${esc(n)}</a>`:''}<button class="wz-button${link?' quiet':''}" data-connect="read">Ask your agent to read it</button></div>`,r.network)}
     toast(r.message||'Could not import')}
+  // YouTube's permission: Wizard's own Allow sheet over this app (WizardApp.access.allow, still inside the tile's tap);
+  // the import then runs at once. An older Wizard has no such sheet: the owner allows it in the Google app and the
+  // import comes in by itself while this sheet is open.
+  async function allow(r){const v=await (window.WizardApp?.access?.allow?.({app:'wizard-google'})||Promise.resolve('unavailable')).catch(()=>'unavailable');
+    if(v==='allowed')return run('youtube',{});
+    if(v==='not_now')return toast('Not allowed. Tap YouTube to ask again.');
+    openSheet('Allow YouTube',`<p class="social-note">Wizard Social reads only the list of channels you subscribe to, through your Google app. It asked the Google app for this once; allow it there and your subscriptions come in here by themselves.</p>`,r.network);
+      clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>40){clearInterval(openSheet.t);return}try{const x=await api('connect/import',{network:'youtube'},{timeout:60000});if(!x.needs){clearInterval(openSheet.t);closeSheet();toast(added(x));await load();paint();watch()}}catch{}},3000);return}
   return {load,paint,get on(){return on},get status(){return st}}
 })();
