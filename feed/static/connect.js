@@ -52,7 +52,7 @@ window.ConnectUI=(()=>{
     if(r.needs==='key'){toast(r.message);opts.more=true;return paint()}
     if(r.needs==='google')return openSheet('Connect Google first',`<p class="social-note">${esc(r.message)} Then tap YouTube again.</p>`,r.network);
     if(r.needs==='allow')return allow(r);
-    if(r.needs==='google_scope')return openSheet('Switch on YouTube',`<p class="social-note">${esc(r.message)}</p><div class="wz-actions"><a class="wz-button" href="${esc(GOOGLE)}" target="_blank" rel="noopener">Open the Google app</a></div>`,r.network);
+    if(r.needs==='google_scope')return scope(r);
     if(r.needs==='signin')return signin(r);
     toast(r.message||'Could not import')}
   // Instagram, TikTok, Reddit: the Browser app's signed-in browser inside this sheet (its owner handoff). The owner
@@ -80,7 +80,11 @@ window.ConnectUI=(()=>{
     if(v==='allowed'||v==='nothing_waiting')return run('youtube',{}); // nothing_waiting: already allowed, or a new request
     if(v==='not_now')return toast('Not allowed. Tap YouTube to ask again.');
     openSheet('Allow YouTube',`<p class="social-note">Wizard Social reads only the list of channels you subscribe to, through your Google app. Tap Allow once; your subscriptions then come in here by themselves.</p><div class="wz-actions"><button class="wz-button" data-connect="allow">Allow</button></div>`,r.network);
-      clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>100){clearInterval(openSheet.t);return}try{const x=await api('connect/import',{network:'youtube'},{timeout:60000});if(!x.needs){clearInterval(openSheet.t);closeSheet();toast(added(x));await load();paint();watch()}}catch{}},3000)}
+    importWhileOpen()}
+  // Google has not been allowed YouTube on the owner's account yet: the button opens the Google app straight at its
+  // one "Switch on YouTube" step (?start=service, wizard-google), which runs Google's consent; the import then runs here.
+  function scope(r){openSheet('Switch on YouTube',`<p class="social-note">Your Google account has not allowed YouTube yet. Tap the button, then allow YouTube once; your subscriptions then come in here by themselves.</p><div class="wz-actions"><a class="wz-button" href="${esc(GOOGLE+'?start=service&service=youtube')}" target="_blank" rel="noopener">Switch on YouTube</a></div>`,r.network);importWhileOpen()}
+  function importWhileOpen(){clearInterval(openSheet.t);let tries=0;openSheet.t=setInterval(async()=>{if(!sheet||++tries>100){clearInterval(openSheet.t);return}try{const x=await api('connect/import',{network:'youtube'},{timeout:60000});if(!x.needs){clearInterval(openSheet.t);closeSheet();toast(added(x));await load();paint();watch()}}catch{}},3000)}
   async function allowAgain(){const v=await askAllow();
     if(v==='allowed'||v==='nothing_waiting'){closeSheet();return run('youtube',{})}
     if(v==='not_now')return toast('Not allowed yet. Tap Allow when you are ready.');
