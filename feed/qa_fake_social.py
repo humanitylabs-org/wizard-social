@@ -7,7 +7,8 @@ Served by qa_fake_server.py. Point Wizard Social at it with:
   SOCIAL_MASTODON_BASE=http://<host>:<port>           /api/v1/accounts/...
   SOCIAL_APIFY_BASE=http://<host>:<port>  + APIFY_TOKEN=fixture   Instagram and TikTok
   SOCIAL_SOCIALDATA_SEARCH=http://<host>:<port>/twitter/search + SOCIALDATA_API_KEY=fixture   X
-  WIZARD_GRANTS_FILE=<file from --grants>              the Google app's /consumer/v1 (YouTube subscriptions)
+  WIZARD_GRANTS_FILE=<file from --grants>              the Google app's /consumer/v1 (YouTube subscriptions) and
+                                                       Messenger's /consumer/v1/own-accounts (X @fixture_me, Instagram)
 Every account posts a few synthetic posts; one post per X and Instagram account is about crypto, so a rule like
 "no posts about crypto" has something to leave out.
 
@@ -35,6 +36,12 @@ MASTO_FOLLOWS = ['kim@fixture.social', 'lou@fixture.social']
 CALLS = []
 GOOGLE = {'allowed': False, 'requests': []}
 GOOGLE_GRANT = 'fixture-google-grant'
+# The owner's own accounts as Messenger knows them, and who @fixture_me follows on X (SocialData), for the Connect screen.
+MESSENGER_PATH = '/consumer/v1/own-accounts'
+MESSENGER_GRANT = 'fixture-messenger-grant'
+MESSENGER_ACCOUNTS = [{'network': 'twitter', 'username': 'fixture_me'}, {'network': 'instagram', 'username': 'fixture_me_ig'}]
+X_USERS = {'fixture_me': '3000000001'}
+X_FOLLOWING = {'3000000001': ['fixture_x_gus', 'fixture_x_hal', 'fixture_x_ivy']}
 
 
 def _now(minutes=0):
@@ -77,8 +84,25 @@ def handle_get(h):
     path = u.path
     if path.startswith('/v2/'):
         return handle_apify_get(h, path)
+    if path == MESSENGER_PATH:  # Messenger's read-only list of the owner's own signed-in accounts (wizard-social#11)
+        if h.headers.get('X-Wizard-Grant') != MESSENGER_GRANT:
+            return _send(h, 401, {'error': {'code': 'caller_unknown', 'message': 'Send X-Wizard-Grant.'}})
+        return _send(h, 200, {'accounts': MESSENGER_ACCOUNTS})
+    if path == '/twitter/friends/list':  # SocialData: who a user follows (public), by user id
+        if not h.headers.get('Authorization', '').startswith('Bearer '):
+            return _send(h, 401, {'message': 'missing key'})
+        CALLS.append(path + '?' + u.query)
+        names = X_FOLLOWING.get(q.get('user_id'), [])
+        page = int(q.get('cursor') or 0)
+        rows = names[page * 2:page * 2 + 2]  # two per page, so paging is exercised
+        more = (page + 1) * 2 < len(names)
+        return _send(h, 200, {'users': [{'id_str': str(2000000000 + _num(n)), 'screen_name': n, 'name': n.title()} for n in rows],
+                              'next_cursor': str(page + 1) if more else None})
     if path.startswith('/twitter/user/'):
         uid = path.rsplit('/', 1)[-1]
+        if uid.lower() in X_USERS:
+            CALLS.append(path)
+            return _send(h, 200, {'id_str': X_USERS[uid.lower()], 'screen_name': uid.lower(), 'name': 'Fixture Me'})
         name = X_IDS.get(uid)
         CALLS.append(path)
         return _send(h, 200 if name else 404, {'id_str': uid, 'screen_name': name, 'name': (name or '').title()} if name else {'message': 'not found'})
@@ -207,18 +231,21 @@ def jev_rule_answer(question, text):
     return 0.9
 
 
-def grants(path, base):
-    """An App Manager grants file (layer 2) giving Wizard Social this fake as its wizard-google provider."""
+def grants(path, base, messenger=True):
+    """An App Manager grants file (layer 2) giving Wizard Social this fake as its wizard-google (and messenger) provider."""
     doc = {'outgoing': {'wizard-google': GOOGLE_GRANT}, 'incoming': [], 'provider_endpoints': {'wizard-google': base.rstrip('/')}}
+    if messenger:
+        doc['outgoing']['messenger'] = MESSENGER_GRANT
+        doc['provider_endpoints']['messenger'] = base.rstrip('/')
     open(path, 'w').write(json.dumps(doc))
     return path
 
 
 def samples(folder, google_base=None):
     import os
+    os.makedirs(folder, exist_ok=True)
     if google_base:
         grants(os.path.join(folder, 'google-grants.json'), google_base)
-    os.makedirs(folder, exist_ok=True)
     following = {'relationships_following': [{'title': '', 'media_list_data': [], 'string_list_data': [
         {'href': f'https://www.instagram.com/{a}', 'value': a, 'timestamp': 1700000000 + i}]} for i, a in enumerate(IG_ACCOUNTS)]}
     buf = io.BytesIO()

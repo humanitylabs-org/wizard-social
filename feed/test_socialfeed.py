@@ -60,9 +60,57 @@ class SocialFeedTests(unittest.TestCase):
         return sf.import_follows(s.DATA, name.split('-')[0], upload=(Path(self.samples) / name).read_bytes(), filename=name)
 
     def test_no_switch_and_rules_tools_listed(self):
-        self.assertEqual(s.switches()['switches'], [])
+        sw = s.switches()['switches']
+        self.assertEqual([(x['id'], x['on'], x['issues']) for x in sw], [('connect-screen', False, ['humanitylabs-org/wizard-social#11'])])
         names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
-        self.assertEqual(names, ['social_rules_get', 'social_rules_set'])
+        self.assertEqual(names, ['social_rules_get', 'social_rules_set'])  # switch off: nothing changes
+
+    def mcp_tool(self, name, args=None):
+        out = s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args or {}}})['result']
+        self.assertFalse(out['isError'], out)
+        return out['structuredContent']
+
+    def test_connect_screen_finds_handles_and_imports_in_one_tap(self):
+        import connect
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), f'http://127.0.0.1:{self.fake.server_port}')
+        qa_fake_social.GOOGLE.update(allowed=False, requests=[])
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'fetch_soon') as soon:
+            off = s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'social_connect_status', 'arguments': {}}})
+            self.assertEqual(off['error']['code'], -32602)  # off: the tools are not there
+            connect.set_switch(s.DATA, True)
+            names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
+            self.assertEqual(names[2:], ['social_connect_status', 'social_import_following', 'social_signin_link'])
+            st = {n['id']: n for n in self.mcp_tool('social_connect_status')['networks']}
+            self.assertEqual(list(st), list(connect.NETWORKS))
+            self.assertEqual((st['x']['state'], st['x']['label'], st['x']['handle_from']), ('found', 'Found you as @fixture_me. Tap to import', 'messenger'))
+            self.assertEqual((st['instagram']['handle'], st['instagram']['path']), ('fixture_me_ig', 'signin'))
+            self.assertEqual((st['bluesky']['state'], st['bluesky']['needs_username']), ('connect', True))
+            # X: no username needed, read through SocialData (two pages), and the feed is asked to fetch at once
+            x = self.mcp_tool('social_import_following', {'network': 'x'})
+            self.assertEqual((x['added'], x['total'], x['handle']), (3, 3, 'fixture_me'))
+            soon.assert_called_with('x')
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'x'})['added'], 0)
+            self.assertEqual({n['id']: n for n in connect.status(s.DATA)['networks']}['x']['label'], 'Connected · 3 accounts')
+            # YouTube: the first tap asks for the Google permission once; the next one imports
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'youtube'})['needs'], 'allow')
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'youtube'})['added'], 2)
+            # Instagram: a sign-in link to the owner's following page, then the names the agent read; no duplicates
+            link = self.mcp_tool('social_signin_link', {'network': 'instagram'})
+            self.assertEqual(link['page'], 'https://www.instagram.com/fixture_me_ig/following/')
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'instagram'})['needs'], 'signin')
+            read = ['fixture_ig_anna', '@fixture_ig_ben', 'https://www.instagram.com/fixture_ig_cleo/']
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'instagram', 'accounts': read})['added'], 3)
+            again = self.mcp_tool('social_import_following', {'network': 'instagram', 'accounts': read})
+            self.assertEqual((again['added'], again['total']), (0, 3))
+            # Bluesky: typed once, then remembered as the owner's handle
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'bluesky'})['needs'], 'username')
+            bs = self.mcp_tool('social_import_following', {'network': 'bluesky', 'username': 'me.bsky.social'})
+            self.assertEqual(bs['added'], 2)
+            self.assertEqual(connect.found(s.DATA, {})['bluesky'], ('me.bsky.social', 'owner'))
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')}):
+            st = {n['id']: n for n in connect.status(s.DATA)['networks']}
+            self.assertEqual(st['tiktok']['state'], 'connect')  # no Messenger: nothing found, nothing made up
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'tiktok'})['needs'], 'signin')
 
     def test_youtube_subscriptions_come_through_the_google_app(self):
         no_google = patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')})
@@ -433,7 +481,15 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(requests.post(u + '/api/social-feed/view', json={'network': 'nope'}, headers=h).status_code, 400)
             st = requests.get(u + '/api/network').json()
             self.assertEqual((st['linked'], st['portal']), (False, ''))
-            self.assertEqual(requests.get(u + '/api/switches').json()['switches'], [])
+            self.assertEqual([x['on'] for x in requests.get(u + '/api/switches').json()['switches']], [False])
+            self.assertEqual(requests.post(u + '/api/connect/import', json={'network': 'x'}, headers=h).status_code, 404)  # off
+            sw = {'X-Wizard-Switch': '1', **h}
+            self.assertEqual(requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': True}, headers=h).status_code, 403)
+            on = requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': True}, headers=sw).json()
+            self.assertEqual(on['switches'][0]['on'], True)
+            self.assertEqual(requests.get(u + '/api/connect').json()['switch'], True)
+            self.assertEqual(requests.post(u + '/api/connect/import', json={'network': 'reddit'}, headers=h).json()['needs'], 'signin')
+            requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': False}, headers=sw)
             keys = requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'yt-key'}}, headers=h).json()
             self.assertNotIn('yt-key', json.dumps(keys))
             self.assertEqual(requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'x'}},

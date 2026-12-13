@@ -22,6 +22,7 @@ try:
 except ImportError:  # the stock Python image of an installed Wizard
     import httplite
     sys.modules['requests'] = httplite
+import connect  # noqa: E402
 import portal_host  # noqa: E402
 import social_network as network  # noqa: E402
 import socialfeed  # noqa: E402
@@ -33,7 +34,7 @@ BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when in
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
 STOP = threading.Event()
-STATIC = {'index.html', 'app.js', 'social.js', 'feed.css', 'wizard-tokens.css', 'wizard-ui.css', 'standalone-tokens.css', 'boot.js',
+STATIC = {'index.html', 'app.js', 'social.js', 'connect.js', 'feed.css', 'wizard-tokens.css', 'wizard-ui.css', 'standalone-tokens.css', 'boot.js',
           'wizard-sheet.js', 'icon-192.png', 'icon-512.png'}
 
 # ----- provider keys: the install form's values, replaced by what the owner saves in Following > Keys -----
@@ -196,7 +197,49 @@ MCP_TOOLS = [
 ]
 
 
+CONNECT_TOOLS = [
+    {'name': 'social_connect_status', 'description': "Each network's state in Wizard Social (youtube, instagram, tiktok, x, reddit, bluesky, mastodon): "
+                                                     'connected with how many accounts, or the owner\'s own handle the box already knows and where it came '
+                                                     'from (their Messenger account or an earlier import), and the path an import takes. Call this first '
+                                                     'when the owner asks to connect their socials.',
+     'inputSchema': {'type': 'object', 'properties': {}}},
+    {'name': 'social_import_following', 'description': 'Import who the owner follows on one network by its best path: YouTube through the '
+                                                       'Google app, X through SocialData by username, Bluesky and Mastodon from the public API. '
+                                                       'Leave username out when social_connect_status found it. Instagram, TikTok and Reddit show '
+                                                       'a following list only to the signed-in owner: read that page once (read-only, never like, '
+                                                       'follow or post) and pass the handles or subreddit names as accounts. A second import adds '
+                                                       'no duplicates. An answer with needs: allow/signin/username/key says what is missing.',
+     'inputSchema': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': list(connect.NETWORKS)},
+                                                      'username': {'type': 'string', 'maxLength': 120},
+                                                      'accounts': {'type': 'array', 'items': {'type': 'string', 'maxLength': 120}, 'maxItems': 2000}},
+                     'required': ['network']}},
+    {'name': 'social_signin_link', 'description': "Where the owner signs in to Instagram, TikTok or Reddit so their following list can be read once: "
+                                                  "the Browser app's handoff link when this Wizard has one, plus the page to read afterwards. Send the "
+                                                  'owner at most one link per network.',
+     'inputSchema': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': sorted(connect.SIGNIN)}}, 'required': ['network']}},
+]
+
+
+def tools():
+    return MCP_TOOLS + (CONNECT_TOOLS if connect.switch_on(DATA) else [])
+
+
+def connect_import(net, username=None, accounts=None):
+    out = connect.import_following(DATA, net, username=username, accounts=accounts, receipt=receipt)
+    if out.get('added'):
+        fetch_soon(net)  # the feed fills while the Connect screen is still open
+    return out
+
+
 def mcp_call(name, args):
+    if name in {t['name'] for t in CONNECT_TOOLS} and connect.switch_on(DATA):
+        if name == 'social_connect_status':
+            return connect.status(DATA)
+        if not isinstance(args.get('network'), str):
+            raise ValueError('Send network')
+        if name == 'social_signin_link':
+            return connect.signin_link(DATA, args['network'])
+        return connect_import(args['network'], args.get('username'), args.get('accounts'))
     if name == 'social_rules_get':
         return socialfeed.rules_get(DATA)
     if name == 'social_rules_set':
@@ -218,7 +261,7 @@ def mcp(msg):
     if m == 'ping':
         return {'jsonrpc': '2.0', 'id': i, 'result': {}}
     if m == 'tools/list':
-        return {'jsonrpc': '2.0', 'id': i, 'result': {'tools': MCP_TOOLS}}
+        return {'jsonrpc': '2.0', 'id': i, 'result': {'tools': tools()}}
     if m == 'tools/call':
         try:
             value = mcp_call(params.get('name'), params.get('arguments') or {})
@@ -232,8 +275,13 @@ def mcp(msg):
 
 
 def switches():
-    """wizard.app-switches/1: the feed is on for everyone (wizard-social#7), so there is nothing to switch."""
-    return {'contract': 'wizard.app-switches/1', 'app': 'wizard-social', 'switches': []}
+    """wizard.app-switches/1: the feed is on for everyone (wizard-social#7); the Connect screen (wizard-social#11) is off
+    until the owner turns it on."""
+    return {'contract': 'wizard.app-switches/1', 'app': 'wizard-social', 'switches': [
+        {'id': connect.SWITCH, 'label': 'Connect your networks in a few taps', 'on': connect.switch_on(DATA), 'default': False,
+         'description': 'The first screen and the empty Feed become one Connect screen: a tile per network that uses what '
+                        'your Wizard already knows (Google, Messenger), and agent tools to connect them in chat.',
+         'issues': ['humanitylabs-org/wizard-social#11']}]}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -283,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, switches())
         if path == '/api/settings':
             return self.send(200, keys_status())
+        if path == '/api/connect':
+            return self.send(200, connect.status(DATA))
         if path == '/api/network':  # ?check=1: ask the relay now (the Network screen, after signing in there)
             me = sys.modules[__name__]
             if parse_qs(q).get('check') != ['1']:
@@ -393,7 +443,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/switches':
                 if self.headers.get('X-Wizard-Switch') != '1':
                     return self.send(403, {'error': 'X-Wizard-Switch: 1 required'})
-                return self.send(404, {'error': 'Unknown switch'})
+                if data.get('id') != connect.SWITCH or not isinstance(data.get('on'), bool):
+                    return self.send(404, {'error': 'Unknown switch'})
+                connect.set_switch(DATA, data['on'])
+                return self.send(200, switches())
             if path == '/api/settings':
                 return self.send(200, save_keys(data.get('keys')))
             if path == '/api/network':
@@ -406,6 +459,14 @@ class Handler(BaseHTTPRequestHandler):
                     fetch_soon('wizard-social')
                 return self.send(200, st)
             me, net = sys.modules[__name__], data.get('network', '')
+            if path in ('/api/connect/import', '/api/connect/signin'):
+                if not connect.switch_on(DATA):
+                    return self.send(404, {'error': 'Not found'})
+                if set(data) - {'network', 'username', 'accounts'}:
+                    raise ValueError('Unknown field')
+                if path == '/api/connect/signin':
+                    return self.send(200, connect.signin_link(DATA, net))
+                return self.send(200, connect_import(net, data.get('username'), data.get('accounts')))
             if path == '/api/social-feed/view':
                 return self.send(200, {'network': remember_view(net)})
             if path == '/api/social-feed/import':
