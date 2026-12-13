@@ -114,6 +114,70 @@ def normalize(raw: dict, origin: str) -> dict | None:
     return item
 
 
+def _avatar(user: dict) -> str:
+    """X sends a 48 px profile photo (`_normal`); the feed shows the 73 px one (`_bigger`), same path."""
+    url = str((user or {}).get('profile_image_url_https') or '')
+    return re.sub(r'_normal(\.\w+)$', r'_bigger\1', url) if url.startswith(('https://', 'http://')) else ''
+
+
+def media_list(raw: dict) -> list[dict]:
+    """Every photo and video of a post (up to 4, the most X shows), as the feed's media records."""
+    media = ((raw.get('extended_entities') or {}).get('media') or (raw.get('entities') or {}).get('media') or [])
+    out = []
+    for m in media if isinstance(media, list) else []:
+        if not isinstance(m, dict) or not str(m.get('media_url_https') or '').startswith(('https://', 'http://')):
+            continue
+        thumb = m['media_url_https']
+        mp4 = [v for v in ((m.get('video_info') or {}).get('variants') or []) if isinstance(v, dict) and v.get('content_type') == 'video/mp4']
+        if mp4:
+            out.append({'type': 'video', 'url': max(mp4, key=lambda v: int(v.get('bitrate') or 0)).get('url'), 'thumb': thumb})
+        else:
+            out.append({'type': 'image', 'url': thumb, 'thumb': thumb})
+    return out[:4]
+
+
+def _person(user: dict) -> dict:
+    handle = str((user or {}).get('screen_name') or '')
+    return {'author': handle, 'author_name': str(user.get('name') or handle), 'avatar': _avatar(user),
+            'verified': bool(user.get('verified') or user.get('is_blue_verified'))}
+
+
+def feed_post(raw: dict) -> dict | None:
+    """One X post as a Wizard Social feed record, complete enough to read it without opening X
+    (wizard-social#18): author photo, every photo/video, the quoted post, the reply target, and for a native
+    repost the original post with who reposted it. Returns None for unusable rows."""
+    rt = raw.get('retweeted_status') if isinstance(raw.get('retweeted_status'), dict) else None
+    src = rt or raw
+    item = normalize(src, 'social')
+    if not item:
+        return None
+    user = src.get('user') or {}
+    post = {'id': item['id'], 'network': 'x', 'account': item['author'], 'author': item['author_handle'],
+            'author_name': item['author_name'], 'avatar': _avatar(user), 'verified': item['author_verified'],
+            'text': item['text'], 'url': item['url'], 'published_at': item['published_at'],
+            'media': media_list(src), 'links': item['links'], 'kind': 'post', 'lang': item['lang']}
+    if src.get('in_reply_to_status_id_str'):
+        post['reply_to'] = {'author': str(src.get('in_reply_to_screen_name') or ''), 'id': str(src['in_reply_to_status_id_str'])}
+        parent = src.get('in_reply_to_status') or src.get('replied_status')  # only when the fetch carries it
+        if isinstance(parent, dict) and _clean_text(parent):
+            post['reply_to']['text'] = _clean_text(parent)[:600]
+    q = src.get('quoted_status') if isinstance(src.get('quoted_status'), dict) else None
+    if q and (q.get('user') or {}).get('screen_name'):
+        post['quoted'] = dict(_person(q['user']), text=_clean_text(q)[:2000], media=media_list(q)[:1],
+                              url=f"https://x.com/{q['user']['screen_name']}/status/{q.get('id_str') or q.get('id')}",
+                              published_at=_time(str(q.get('tweet_created_at') or q.get('created_at'))) if (q.get('tweet_created_at') or q.get('created_at')) else '')
+    if rt:
+        by = raw.get('user') or {}
+        handle = str(by.get('screen_name') or '')
+        if not handle:
+            return None
+        # The repost sits in the feed when it was reposted, under the follow who reposted it.
+        post.update(account=handle.lower(), reposted_by={'author': handle, 'author_name': str(by.get('name') or handle)},
+                    original_published_at=post['published_at'],
+                    published_at=_time(str(raw.get('tweet_created_at') or raw.get('created_at'))))
+    return post
+
+
 def search(query: str, since: int, until: int, max_pages: int, receipt: Callable[[str, dict], None],
            key: str | None = None, label: str = 'search') -> tuple[list[dict], dict]:
     key = key or api_key()

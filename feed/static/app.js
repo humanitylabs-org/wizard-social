@@ -3,7 +3,7 @@
 // Feed = SocialUI.open, Following = who you follow per network (SocialUI.sources) plus this app's provider keys.
 // Looks come from the Wizard UI kit (wizard-ui.css, wizard-sheet.js); feed.css only arranges the feed.
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],base=new URL('.',location.href);
-const icons={arrow:'M7 17 17 7M7 7h10v10',close:'m6 6 12 12M6 18 18 6',check:'m5 12 4 4L19 6',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 3M4 16l2 3a7 7 0 0 0 12-2',play:'m9 5 11 7-11 7z',alert:'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',spark:'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z'};
+const icons={arrow:'M7 17 17 7M7 7h10v10',close:'m6 6 12 12M6 18 18 6',check:'m5 12 4 4L19 6',refresh:'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 3M4 16l2 3a7 7 0 0 0 12-2',play:'m9 5 11 7-11 7z',alert:'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',spark:'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',repost:'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',up:'M12 19V5M5 12l7-7 7 7',comment:'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'};
 const icon=n=>`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[n]||icons.home}"/></svg>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function safe(raw){if(typeof raw!=='string'||!raw.trim())return '';try{let u=new URL(raw,base);return ['https:','http:'].includes(u.protocol)?u.href:''}catch{return ''}}
@@ -41,9 +41,10 @@ function bind(){$$('#app [data-action]').forEach(el=>el.onclick=e=>{e.preventDef
   const f=$('form[data-form="keys"]');if(f)f.onsubmit=e=>{e.preventDefault();saveKeys(f).catch(err=>toast(err.message))};
   const n=$('form[data-form="portal"]');if(n)n.onsubmit=e=>{e.preventDefault();connectPortal(n).catch(err=>toast(err.message))}}
 async function saveKeys(f){const changes={};for(const inp of f.querySelectorAll('input[type=password]'))if(inp.value.trim())changes[inp.name]=inp.value.trim();if(!Object.keys(changes).length)return toast('Paste a key first');keys=await api('settings',{keys:changes});toast('Keys saved');render()}
-async function act(action,id){
+async function act(action,id,el){
   if(action==='nav')return navigate(id);
-  if(action==='fetch'){await api('social-feed/fetch',{});toast('Checking for new posts…');return}
+  // Busy at once (wizard-social#17's standard): the button spins and ignores taps until the Feed says the check is done.
+  if(action==='fetch'){if(el?.getAttribute('aria-busy')==='true')return;SocialUI.busy(el,true);try{await api('social-feed/fetch',{});toast('Checking for new posts…');await SocialUI.reload()}catch(e){SocialUI.busy(el,false);throw e}return}
   if(action==='network-check'){net=await api('network/check',{},{timeout:30000});toast(net.linked?'Your people are in your feed':'Not yet: sign in in Wizard Social first');return render()}
   if(action==='network-change'){net=Object.assign({},net,{portal:'',changing:true});return render()}
   if(action==='clear-key'){keys=await api('settings',{keys:{[id]:''}});toast('Key removed');return render()}

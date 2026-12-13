@@ -112,3 +112,80 @@ body.social-viewer-open { overflow: hidden; }
 .social-connect-sheet .social-import { display: flex; gap: var(--wz-space-2); }
 .social-connect-sheet .social-import .wz-field { flex: 1; min-width: 0; }
 .social-signin-frame { display: block; width: 100%; height: min(70vh, 640px); border: 0; border-radius: var(--wz-radius, 12px); background: var(--paper-2, transparent); }
+
+/* Post cards (wizard-social#18): one frame for every network, ported from Wizard Signal's feed. Avatar with the
+   network's badge on its corner, X-style header, clamped text with Read more, nested quote, photo grid, quiet
+   "Open on …". Colours only from kit tokens, so both skins (and the standalone light/dark) stay right. */
+.social-card { display: block; padding: var(--wz-space-3) 0; border-bottom: 1px solid var(--line); }
+.social-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: var(--wz-space-3); }
+.social-body { display: flex; flex-direction: column; gap: var(--wz-space-2); min-width: 0; }
+.social-context { display: flex; align-items: center; gap: var(--wz-space-1); margin: 0 0 var(--wz-space-1); padding-left: calc(44px + var(--wz-space-3)); font-size: var(--wz-text-sm); font-weight: 650; color: var(--ink-3); }
+.social-context .icon { width: 16px; height: 16px; margin-left: -20px; }
+.social-avatar-wrap { position: relative; width: 44px; height: 44px; }
+.social-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; font-size: var(--wz-text-md); font-weight: 700; color: var(--ink); background: color-mix(in srgb, var(--accent) 24%, var(--wz-base)); user-select: none; }
+.social-avatar.small { width: 24px; height: 24px; font-size: var(--wz-text-sm); transform-origin: center; }
+.social-avatar[data-tone="1"] { background: color-mix(in srgb, var(--wz-success) 26%, var(--wz-base)); }
+.social-avatar[data-tone="2"] { background: color-mix(in srgb, var(--wz-warning) 26%, var(--wz-base)); }
+.social-avatar[data-tone="3"] { background: color-mix(in srgb, var(--wz-danger) 22%, var(--wz-base)); }
+.social-avatar[data-tone="4"] { background: color-mix(in srgb, var(--ink) 16%, var(--wz-base)); }
+.social-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.social-badge { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--wz-base); color: var(--ink); background: color-mix(in srgb, var(--accent) 30%, var(--wz-base)); }
+.social-badge svg { width: 12px; height: 12px; }
+.social-head { display: flex; align-items: baseline; gap: var(--wz-space-1); min-width: 0; font-size: var(--wz-text-md); line-height: 1.3; white-space: nowrap; }
+.social-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 700; }
+.social-handle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
+.social-dot, .social-time { flex: none; color: var(--ink-3); }
+.social-meta { display: flex; align-items: center; gap: var(--wz-space-2); min-width: 0; }
+.social-replying { margin-top: calc(-1 * var(--wz-space-1)); font-size: var(--wz-text-sm); color: var(--ink-3); }
+.social-replying .social-handle { color: var(--accent); }
+.social-parent { margin: 0; padding: var(--wz-space-1) var(--wz-space-3); border-left: 3px solid var(--line-2); font-size: var(--wz-text-sm); color: var(--ink-2); white-space: pre-wrap; }
+.social-text { margin: 0; font-size: var(--wz-text-md); line-height: 1.45; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.social-text.clamped { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.social-more { align-self: flex-start; min-height: var(--wz-target, 44px); margin: calc(-1 * var(--wz-space-3)) 0 calc(-1 * var(--wz-space-2)); font-size: var(--wz-text-md); font-weight: 650; color: var(--accent); }
+.social-title { margin: 0; font-size: var(--wz-text-lg); line-height: 1.3; color: var(--ink); }
+.social-quote { display: flex; flex-direction: column; gap: var(--wz-space-1); padding: var(--wz-space-2) var(--wz-space-3); border: 1px solid var(--line-2); border-radius: var(--r); cursor: pointer; }
+.social-quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.social-quote-head { display: flex; align-items: center; gap: var(--wz-space-2); min-width: 0; }
+.social-quote .social-head { font-size: var(--wz-text-sm); }
+.social-quote .social-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--wz-text-sm); }
+.social-quote .social-media { max-width: 60%; }
+.social-quote-open { display: none; }
+.social-quote.open .social-text { display: block; overflow: visible; }
+.social-quote.open .social-media { max-width: none; }
+.social-quote.open .social-quote-open { display: block; }
+.social-media { display: grid; gap: 2px; border-radius: var(--r); overflow: hidden; }
+.social-media.n2, .social-media.n4 { grid-template-columns: 1fr 1fr; }
+.social-media.n3 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.social-media.n3 > :first-child { grid-row: span 2; }
+.social-media :is(img, video) { display: block; width: 100%; height: 100%; max-height: 70vh; object-fit: cover; background: var(--fill); }
+.social-media:is(.n2, .n3, .n4) :is(img, video) { aspect-ratio: 1; }
+.social-media.n3 > :first-child img { aspect-ratio: auto; }
+.social-photo-button, .social-poster { position: relative; display: block; width: 100%; padding: 0; border-radius: 0; background: var(--fill); }
+.social-thumb { position: relative; display: block; width: 100%; padding: 0; border-radius: var(--r); overflow: hidden; background: var(--fill); aspect-ratio: 16 / 9; }
+.social-duration { position: absolute; right: var(--wz-space-2); bottom: var(--wz-space-2); padding: 0 var(--wz-space-1); border-radius: 4px; font-size: var(--wz-text-sm); color: var(--ink); background: color-mix(in srgb, var(--wz-base) 80%, transparent); }
+.social-player { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: var(--r); background: var(--fill); }
+.social-stats { display: flex; gap: var(--wz-space-3); font-size: var(--wz-text-sm); color: var(--ink-3); }
+.social-stats span { display: inline-flex; align-items: center; gap: var(--wz-space-1); }
+.social-stats .icon { width: 15px; height: 15px; }
+.social-foot { display: flex; justify-content: flex-end; }
+.social-open { min-height: 32px; font-weight: 500; color: var(--ink-3); }
+.social-open .icon { width: 14px; height: 14px; }
+.social-thread-toggle { align-self: flex-start; min-height: var(--wz-target, 44px); font-weight: 650; color: var(--accent); }
+.social-thread .social-card { padding-bottom: 0; border-bottom: 0; }
+/* Photos and reels (Instagram) read image-first: the photos span the card under the author line, caption below. */
+.social-card.photo .social-media { margin-left: calc(-44px - var(--wz-space-3)); display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.social-card.photo .social-media > * { flex: 0 0 100%; scroll-snap-align: start; }
+.social-card.photo .social-media img { aspect-ratio: 4 / 5; max-height: 80vh; }
+.social-card.photo .social-text { margin-left: calc(-44px - var(--wz-space-3)); }
+.social-card.photo .social-more { margin-left: calc(-44px - var(--wz-space-3)); }
+/* Per-network views: X (and Bluesky, Mastodon) a dense text timeline; YouTube large thumbnails. */
+.social-x .social-card, .social-bluesky .social-card, .social-mastodon .social-card { padding: var(--wz-space-2) 0; }
+.social-youtube .social-card .social-title { font-size: var(--wz-text-heading); }
+/* Busy (wizard-social#17's standard): a small ring in the text colour; the refresh button spins its icon. */
+@keyframes social-spin { to { transform: rotate(360deg); } }
+.social-spinner { display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 50%; animation: social-spin .8s linear infinite; }
+.social-checking { display: inline-flex; align-items: center; gap: var(--wz-space-1); font-size: var(--wz-text-sm); color: var(--ink-3); }
+.social-tabs [data-action="fetch"][aria-busy="true"] .icon { animation: social-spin .9s linear infinite; }
+.social-tabs [data-action="fetch"][aria-busy="true"] { opacity: .8; }
+@media (prefers-reduced-motion: reduce) { .social-spinner, .social-tabs [aria-busy="true"] .icon { animation-duration: 2.4s; } }
+.social-card.photo .social-head { min-height: 44px; align-items: center; }

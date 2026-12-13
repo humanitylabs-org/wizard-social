@@ -79,14 +79,36 @@ def _num(s):
 
 
 def x_posts(handles):
+    """Synthetic X search rows shaped like SocialData's: photos, a long post, a quote, a reply and a native repost
+    (wizard-social#18). Pictures are public placeholder photos (https, as the app's CSP allows only https images)."""
+    def img(seed):
+        return f'https://picsum.photos/seed/fx{seed}/96/96' if seed.startswith('av') else f'https://picsum.photos/seed/fx{seed}/800/600'
     out = []
     for h in handles:
-        for i, text in enumerate([f'{h} shares a concrete build log, step {_num(h) % 9}.',
+        user = {'screen_name': h, 'name': h.replace('_', ' ').title(), 'profile_image_url_https': img(f'av{_num(h) % 7}_normal')}
+        for i, text in enumerate([f'{h} shares a concrete build log, step {_num(h) % 9}. ' + ' '.join(
+                                      f'Day {d}: measured, fixed one thing, wrote it down, and moved on to the next part.' for d in range(1, 9)),
                                   f'{h}: crypto prices again, buy the dip on this token.',
                                   f'{h} posted a photo from the trail.']):
             rid = str(10 ** 17 + _num(h) * 1000 + i)
-            out.append({'id_str': rid, 'full_text': text, 'user': {'screen_name': h, 'name': h.replace('_', ' ').title()},
-                        'tweet_created_at': _iso(30 * i + _num(h) % 20 + 1), 'lang': 'en'})
+            row = {'id_str': rid, 'full_text': text, 'user': user, 'tweet_created_at': _iso(30 * i + _num(h) % 20 + 1), 'lang': 'en'}
+            if i == 1:
+                row['quoted_status'] = {'id_str': str(10 ** 17 + 9), 'full_text': 'Markets are a voting machine in the short run and a weighing machine in the long run.',
+                                        'user': {'screen_name': 'fixture_quoted', 'name': 'Quoted Person', 'profile_image_url_https': img('av3_normal')},
+                                        'tweet_created_at': _iso(300), 'extended_entities': {'media': [{'media_url_https': img('q1')}]}}
+            if i == 2:
+                row['extended_entities'] = {'media': [{'media_url_https': img(f'p{k}')} for k in range(3)]}
+            out.append(row)
+        out.append({'id_str': str(10 ** 17 + _num(h) * 1000 + 5), 'full_text': f'2/ {h} again: the part that took longest was writing it down.', 'user': user,
+                    'lang': 'en', 'tweet_created_at': _iso(_num(h) % 20), 'in_reply_to_status_id_str': out[-3]['id_str'], 'in_reply_to_screen_name': h})
+        reply = str(10 ** 17 + _num(h) * 1000 + 3)
+        out.append({'id_str': reply, 'full_text': f'@fixture_friend Agreed, {h} will try that next week.', 'user': user, 'lang': 'en',
+                    'tweet_created_at': _iso(_num(h) % 20 + 10), 'in_reply_to_status_id_str': str(10 ** 17 + 7), 'in_reply_to_screen_name': 'fixture_friend'})
+        out.append({'id_str': str(10 ** 17 + _num(h) * 1000 + 4), 'full_text': 'RT @fixture_original: A good map...', 'user': user,
+                    'tweet_created_at': _iso(_num(h) % 20 + 5), 'lang': 'en',
+                    'retweeted_status': {'id_str': str(10 ** 17 + 8), 'full_text': 'A good map is worth a thousand directions. Here is the trail we walked today.',
+                                         'user': {'screen_name': 'fixture_original', 'name': 'Original Author', 'profile_image_url_https': img('av5_normal')},
+                                         'tweet_created_at': _iso(600), 'lang': 'en', 'extended_entities': {'media': [{'media_url_https': img('rt1')}]}}})
     return out
 
 
@@ -96,6 +118,16 @@ def handle_get(h):
     path = u.path
     if path.startswith('/v2/'):
         return handle_apify_get(h, path)
+    m = re.fullmatch(r'/r/([A-Za-z0-9_+]+)/new\.json', path)
+    if m:  # Reddit's JSON listing (score, comments, self text); the RSS route below is its fallback
+        CALLS.append(path)
+        kids = [{'kind': 't3', 'data': {'id': f'fx{n}{i}{sub[:3].lower()}', 'subreddit': sub, 'author': f'fixture_user{i}',
+                                        'title': f'Fixture thread {i} in r/{sub}', 'score': 120 * (i + 1) + n, 'num_comments': 14 * (i + 1),
+                                        'selftext': (f'Synthetic post {i} in r/{sub}. ' * 30).strip() if i == 0 else '',
+                                        'permalink': f'/r/{sub}/comments/fx{n}{i}{sub[:3].lower()}/fixture_post_{i}/',
+                                        'created_utc': _now(20 * i + n + 2).timestamp()}}
+                for n, sub in enumerate(m[1].split('+')) for i in range(2)]
+        return _send(h, 200, {'kind': 'Listing', 'data': {'children': kids}})
     if path == MESSENGER_PATH:  # Messenger's read-only list of the owner's own signed-in accounts (wizard-social#11)
         if h.headers.get('X-Wizard-Grant') != MESSENGER_GRANT:
             return _send(h, 401, {'error': {'code': 'caller_unknown', 'message': 'Send X-Wizard-Grant.'}})
