@@ -109,6 +109,7 @@ def status(data_dir, known=None):
     me = found(data_dir, known)
     with sf.db(data_dir) as c:
         yt_needs = sf.get(c, 'youtube_needs', '') if google else ''
+        blocked = sf.get(c, 'signin_blocked', {})
     out = []
     for n in NETWORKS:
         r = rows[n]
@@ -116,6 +117,8 @@ def status(data_dir, known=None):
         p = path_of(n, google)
         if r['accounts']:
             state, label = 'connected', f"Connected · {r['accounts']} account{'' if r['accounts'] == 1 else 's'}"
+        elif p == 'signin' and n in blocked:  # its sign-in page refused this Wizard's connection at the last tap (#27)
+            state, label = 'blocked', 'Blocked from this server'
         elif handle and p in ('socialdata', 'public', 'signin'):
             state, label = 'found', f'Found you as {at(n, handle)}. Tap to import'
         else:
@@ -123,6 +126,9 @@ def status(data_dir, known=None):
         note = ''
         if not r['provider']:
             note = r['not_connected']
+        elif state == 'blocked':
+            note = (f'Tap for another way: {r["name"]}\'s download file.' if n in ('instagram', 'tiktok') else
+                    'Tap for another way: paste your subreddits.')
         elif p == 'signin':
             note = 'Sign in once in your Wizard\'s browser; Wizard Social reads who you follow there, read-only.'
         elif n == 'youtube' and not google:
@@ -233,10 +239,59 @@ def view_link(handoff):
     return 'handoff/#' + m[1] if m else None
 
 
+# A sign-in page the network refuses to this Wizard's connection (wizard-social#27): Instagram answers its login page
+# with HTTP 429 to data-center addresses, which Chrome shows as "This page isn't working · HTTP ERROR 429" (a headless
+# reader sees a blank page), or its own "Please wait a few minutes" page.
+BLOCK_PAGE = re.compile(r'HTTP ERROR (?:403|429)\b|isn.t working|unable to handle this request|Please wait a few minutes before you try again'
+                        r'|too many requests|access denied', re.I)
+
+
+def blocked_message(network):
+    n = sf.NETWORKS[network]
+    return (f'{n} blocks sign-in from servers in data centers, which is where this Wizard runs. '
+            'It works when Wizard runs on a computer at home.')
+
+
+def _blocked_page(page):
+    """True when the Browser app's read of the sign-in page shows a block (an error page or nothing at all)."""
+    if not isinstance(page, dict):
+        return False
+    title, text = str(page.get('title') or '').strip(), str(page.get('text') or '').strip()
+    if not title and not text and not page.get('links'):
+        return True
+    return len(text) < 2000 and bool(BLOCK_PAGE.search(title + '\n' + text))
+
+
+def blocked_check(data_dir, network, page):
+    """Reads the page the owner is about to sign in on once, through the Browser app's reader (read-only, its own tab),
+    and remembers whether the network blocks it from here. None when the reader can't tell (nothing changes then)."""
+    try:
+        d = _browser('POST', READ_PATH, {'url': page, 'wait_ms': 1500})
+    except ValueError:
+        return None
+    if d is None:
+        return None
+    blocked = _blocked_page(d)
+    with LOCK, sf.db(data_dir) as c:
+        marks = sf.get(c, 'signin_blocked', {})
+        if blocked:
+            marks[network] = time.time()
+        else:
+            marks.pop(network, None)
+        sf.put(c, 'signin_blocked', marks)
+    return blocked
+
+
+def blocked_networks(data_dir):
+    with sf.db(data_dir) as c:
+        return sf.get(c, 'signin_blocked', {})
+
+
 def signin_link(data_dir, network, known=None, handle=None):
     """Opens the owner's sign-in in the Browser app's signed-in browser (its owner handoff) on the network's following
     page (its sign-in page first when the owner is signed out). Without a Browser app, the owner signs in on the page
-    itself and their agent reads it."""
+    itself and their agent reads it. When the network blocks that page from this Wizard's connection, it answers
+    `blocked` with a plain message instead of a link to an error page."""
     if network not in SIGNIN:
         raise ValueError(f'{sf.NETWORKS.get(network, network)} needs no sign-in: import it with its username.')
     handle = handle or found(data_dir, known).get(network, (None, None))[0]
@@ -247,6 +302,15 @@ def signin_link(data_dir, network, known=None, handle=None):
     except ValueError:
         d = None
     if d and isinstance(d.get('url'), str) and d['url'].startswith(('https://', 'http://', '/')):
+        if blocked_check(data_dir, network, page):
+            with sf.db(data_dir) as c:
+                sf.put(c, 'signin', {})
+            return {'network': network, 'blocked': True, 'handoff_url': None, 'view_url': None, 'page': page, 'login': login,
+                    'handle': handle, 'read_only': True, 'message': blocked_message(network),
+                    'next': (f'{sf.NETWORKS[network]} refuses its sign-in page to this Wizard\'s connection (a data-center '
+                             'server). Do not send a sign-in link. Tell the owner it works when Wizard runs on a computer '
+                             f'at home, or to upload {sf.NETWORKS[network]}\'s data download (following list) under More '
+                             'ways and settings.')}
         handoff = d['url']
         with sf.db(data_dir) as c:
             sf.put(c, 'signin', {'network': network, 'handle': handle, 'page': page, 'at': time.time(), 'link': handoff})
@@ -340,8 +404,10 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
             return {'network': network, 'needs': 'username', 'message': f'Your {sf.NETWORKS[network]} username, once.'}
         if typed:
             remember(data_dir, network, handle, 'owner')
-        return dict(signin_link(data_dir, network, known, handle), needs='signin',
-                    message=f'{sf.NETWORKS[network]} shows who you follow only when you are signed in.')
+        link = signin_link(data_dir, network, known, handle)
+        if link.get('blocked'):
+            return dict(link, needs='blocked')
+        return dict(link, needs='signin', message=f'{sf.NETWORKS[network]} shows who you follow only when you are signed in.')
     if not handle:
         return {'network': network, 'needs': 'username', 'message': f'Your {sf.NETWORKS[network]} username, once.'}
     if network == 'x':

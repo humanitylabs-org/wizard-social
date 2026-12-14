@@ -13,6 +13,8 @@ Served by qa_fake_server.py. Point Wizard Social at it with:
                                                        /consumer/v1/read): its fixture viewer at /browser/handoff/ has a
                                                        "Done, give it back" button; the following page then links the
                                                        three IG_ACCOUNTS (TikTok: TT_ACCOUNTS, Reddit: 2 subreddits)
+  SOCIAL_FAKE_BLOCKED=instagram.com[,tiktok.com]      (on this fake) the Browser's read of that sign-in page shows Chrome's
+                                                       "HTTP ERROR 429" page, as Instagram does to a data-center Wizard (#27)
 Every account posts a few synthetic posts; one post per X and Instagram account is about crypto, so a rule like
 "no posts about crypto" has something to leave out.
 
@@ -26,6 +28,7 @@ the 2 fixture channels.
 import datetime as dt
 import io
 import json
+import os
 import re
 import zipfile
 from urllib.parse import parse_qs, urlsplit
@@ -48,7 +51,10 @@ X_USERS = {'fixture_me': '3000000001'}
 X_FOLLOWING = {'3000000001': ['fixture_x_gus', 'fixture_x_hal', 'fixture_x_ivy']}
 # The Browser app's sign-in handoff (humanitylabs-org/browser, /consumer/v1/handoff and /read) for Instagram/TikTok/Reddit.
 BROWSER_GRANT = 'fixture-browser-grant'
-BROWSER = {'session': None, 'done': False, 'page': None, 'reads': 0}
+BROWSER = {'session': None, 'done': False, 'page': None, 'reads': 0, 'checks': 0, 'blocked': set()}
+# Sites whose sign-in page this fake Browser shows as Chrome's "HTTP ERROR 429" page, like Instagram does to a
+# data-center Wizard (wizard-social#27): BROWSER['blocked'] in tests, or SOCIAL_FAKE_BLOCKED=instagram.com,tiktok.com.
+CHROME_429 = ('This page isn\u2019t working\n%s is currently unable to handle this request.\nHTTP ERROR 429\nReload')
 RD_SUBS = ['fixturesub_one', 'fixturesub_two']
 VIEWER = ('<!doctype html><meta name="viewport" content="width=device-width"><title>Browser</title><body style="font:16px '
           'system-ui;margin:16px"><p>Fixture sign-in for <b>%s</b>. In a Wizard this is your signed-in browser; sign in, '
@@ -133,6 +139,10 @@ def handle_get(h):
             return _send(h, 401, {'error': {'code': 'caller_unknown', 'message': 'Send X-Wizard-Grant.'}})
         return _send(h, 200, {'accounts': MESSENGER_ACCOUNTS})
     if path in ('/browser/handoff/', '/handoff/'):  # the real Browser serves it at /handoff/ (its owner route)
+        site = urlsplit(BROWSER['page'] or '').hostname or ''
+        if _blocked(site):  # what the owner's browser frame shows on a blocked sign-in page
+            return _send(h, 200, ('<!doctype html><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;'
+                                  'margin:16px"><pre style="white-space:pre-wrap;font:inherit">%s</pre>' % (CHROME_429 % site)).encode(), 'text/html')
         return _send(h, 200, (VIEWER % (BROWSER['page'] or 'nothing')).encode(), 'text/html')
     if path == '/consumer/v1/handoff':
         if h.headers.get('X-Wizard-Grant') != BROWSER_GRANT:
@@ -272,6 +282,11 @@ def handle_post(h, body):
     return _send(h, 201, {'data': {'id': rid, 'status': 'SUCCEEDED', 'defaultDatasetId': rid, 'usageTotalUsd': round(len(items) * 0.0023, 4)}})
 
 
+def _blocked(site):
+    blocked = BROWSER['blocked'] | {b.strip() for b in os.environ.get('SOCIAL_FAKE_BLOCKED', '').split(',') if b.strip()}
+    return bool(site) and any(site == b or site.endswith('.' + b) for b in blocked)
+
+
 def handle_browser(h, path, body):
     """The Browser app: an app starts the owner's sign-in, the owner taps Done in the viewer, the app reads the page."""
     if path in ('/browser/handoff/done', '/handoff/done'):
@@ -289,8 +304,13 @@ def handle_browser(h, path, body):
     site = urlsplit(url).hostname or ''
     if not BROWSER['page'] or site != urlsplit(BROWSER['page']).hostname:
         return _send(h, 403, {'error': 'Ask the owner to sign in to %s first.' % site})
-    BROWSER['reads'] += 1
+    if (body or {}).get('scrolls'):  # the read of the following page after the owner's Done
+        BROWSER['reads'] += 1
+    else:  # the look at the page right after the sign-in starts
+        BROWSER['checks'] += 1
     CALLS.append('read ' + url)
+    if _blocked(site):
+        return _send(h, 200, {'title': site, 'url': 'chrome-error://chromewebdata/', 'text': CHROME_429 % site, 'links': []})
     if 'instagram.com' in site:
         names = ['https://www.instagram.com/%s/' % a for a in IG_ACCOUNTS] + ['https://www.instagram.com/explore/']
     elif 'tiktok.com' in site:
