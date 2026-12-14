@@ -240,10 +240,9 @@ def view_link(handoff):
 
 
 # A sign-in page the network refuses to this Wizard's connection (wizard-social#27): Instagram answers its login page
-# with HTTP 429 to data-center addresses, which Chrome shows as "This page isn't working · HTTP ERROR 429" (a headless
-# reader sees a blank page), or its own "Please wait a few minutes" page.
-BLOCK_PAGE = re.compile(r'HTTP ERROR (?:403|429)\b|isn.t working|unable to handle this request|Please wait a few minutes before you try again'
-                        r'|too many requests|access denied', re.I)
+# with HTTP 429 to data-center addresses, which the Browser app's Chrome shows as its error page (chrome-error://,
+# "This page isn't working · HTTP ERROR 429"), or its own "Please wait a few minutes" page.
+BLOCK_PAGE = re.compile(r'HTTP ERROR (?:403|429)\b|Please wait a few minutes before you try again', re.I)
 
 
 def blocked_message(network):
@@ -253,12 +252,11 @@ def blocked_message(network):
 
 
 def _blocked_page(page):
-    """True when the Browser app's read of the sign-in page shows a block (an error page or nothing at all)."""
+    """True when the Browser app's read of the sign-in page is Chrome's 403/429 error page or the network's own block
+    page. Anything else (an empty or odd reply included) is not a block: the sign-in opens as before."""
     if not isinstance(page, dict):
         return False
-    title, text = str(page.get('title') or '').strip(), str(page.get('text') or '').strip()
-    if not title and not text and not page.get('links'):
-        return True
+    title, text = str(page.get('title') or ''), str(page.get('text') or '')
     return len(text) < 2000 and bool(BLOCK_PAGE.search(title + '\n' + text))
 
 
@@ -280,11 +278,6 @@ def blocked_check(data_dir, network, page):
             marks.pop(network, None)
         sf.put(c, 'signin_blocked', marks)
     return blocked
-
-
-def blocked_networks(data_dir):
-    with sf.db(data_dir) as c:
-        return sf.get(c, 'signin_blocked', {})
 
 
 def signin_link(data_dir, network, known=None, handle=None):
