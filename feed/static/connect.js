@@ -10,8 +10,8 @@ window.ConnectUI=(()=>{
   const SPIN='<span class="social-spinner" aria-hidden="true"></span>';
   const NOTE={google:'Through your Google account',socialdata:'By your username, no sign-in',public:'From the public follows list',signin:'You sign in, Wizard Social reads it once',paste:'Paste channel links'};
   async function load(){try{st=await api('connect');on=!!st.switch}catch{st=null;on=false}return on}
-  function tile(n){const state=n.state==='connected'?'ok':n.state==='found'?'warn':'off',wait=busy.has(n.id);
-    return `<button class="social-connect-tile" data-connect="tap" data-id="${esc(n.id)}" aria-busy="${wait}"${wait?' disabled':''}><span class="social-connect-copy"><strong>${esc(n.name)}</strong><span class="social-connect-label">${wait?SPIN:''}${esc(wait?'Importing…':n.label)}${n.state==='connected'&&n.posts?` · ${n.posts} post${n.posts===1?'':'s'}`:''}</span><small>${esc(n.error||n.note||NOTE[n.path]||'')}</small></span><span class="wz-pill ${state}">${n.state==='connected'?'on':n.state==='found'?'found':'off'}</span></button>`}
+  function tile(n){const state=n.state==='connected'?'ok':n.state==='found'||n.state==='blocked'?'warn':'off',wait=busy.has(n.id);
+    return `<button class="social-connect-tile" data-connect="tap" data-id="${esc(n.id)}" aria-busy="${wait}"${wait?' disabled':''}><span class="social-connect-copy"><strong>${esc(n.name)}</strong><span class="social-connect-label">${wait?SPIN:''}${esc(wait?'Importing…':n.label)}${n.state==='connected'&&n.posts?` · ${n.posts} post${n.posts===1?'':'s'}`:''}</span><small>${esc(n.error||n.note||NOTE[n.path]||'')}</small></span><span class="wz-pill ${state}">${n.state==='connected'?'on':n.state==='found'?'found':n.state==='blocked'?'blocked':'off'}</span></button>`}
   function html(){if(!st)return `<section class="wz-empty" aria-busy="true"><p>Loading…</p></section>`;
     const any=st.networks.some(n=>n.state==='connected');
     return `<section class="social-connect" aria-labelledby="connect-h"><h2 class="wz-sec-h" id="connect-h">Connect your networks</h2><p class="social-note">Tap a network. Your Wizard uses what it already knows${st.messenger?' from Messenger':''}${st.google?' and your Google account':''}, and only reads who you follow. It never posts, likes or follows.</p>
@@ -20,7 +20,7 @@ window.ConnectUI=(()=>{
       <p class="social-note">Or ask your agent: “connect my socials”. <button class="link-button" data-connect="agent">Ask now</button></p>
       <details class="wz-more social-connect-more"${opts.more?' open':''}><summary>More ways and settings</summary><div class="social-following-host"></div><div class="social-connect-keys"></div></details></section>`}
   function paint(el,o){if(el){host=el;opts=o||{}}if(!host||!host.isConnected)return;const more=host.querySelector('.social-connect-more');if(more)opts.more=more.open;host.innerHTML=html();bind();if(opts.more)fillMore()}
-  function fillMore(){const f=host?.querySelector('.social-following-host');if(f&&!f.childElementCount)SocialUI.sources(f);const k=host?.querySelector('.social-connect-keys');if(k&&opts.keys)opts.keys(k)}
+  function fillMore(){const f=host?.querySelector('.social-following-host'),open=opts.open;opts.open=null;if(f&&!f.childElementCount)SocialUI.sources(f,open).then(()=>open&&f.querySelector(`.social-source[data-network="${open}"]`)?.scrollIntoView({block:'center'})).catch(()=>{});const k=host?.querySelector('.social-connect-keys');if(k&&opts.keys)opts.keys(k)}
   const WAIT={feed:'Opening…',allow:'Allowing…'}; // the tiles show their own busy state (busy, tile())
   const press=(b,id)=>e=>{e.preventDefault();working(WAIT[b.dataset.connect]!==undefined&&b,WAIT[b.dataset.connect],()=>act(b.dataset.connect,b.dataset.id||id)).catch(err=>toast(err.message))};
   function bind(){host.querySelectorAll('[data-connect]').forEach(b=>b.onclick=press(b));
@@ -35,6 +35,8 @@ window.ConnectUI=(()=>{
     if(what==='tap')return id==='youtube'&&st?.networks.find(n=>n.id===id)?.needs==='allow'?allow({network:id}):run(id,{});
     if(what==='allow')return allowAgain();
     if(what==='feed')return opts.feed?.();
+    // A sign-in page blocked from this server (#27): the network's own download file under More ways, its steps open.
+    if(what==='download'){closeSheet();opts.open=id;paint();const m=host?.querySelector('.social-connect-more');if(m&&!m.open)m.open=true;return}
     if(what==='read'){closeSheet();return ask(`Read who I follow on ${name(id)} for Wizard Social: call social_signin_link {"network":"${id}"}, send me the link if I need to sign in, then read the page once (read-only) and call social_import_following with the accounts.`)}
     if(what==='agent')return ask('Connect my socials in Wizard Social: call social_connect_status, import each network with social_import_following, and send me at most one sign-in link per network that needs one.');
   }
@@ -54,7 +56,12 @@ window.ConnectUI=(()=>{
     if(r.needs==='allow')return allow(r);
     if(r.needs==='google_scope')return scope(r);
     if(r.needs==='signin')return signin(r);
+    if(r.needs==='blocked')return blocked(r);
     toast(r.message||'Could not import')}
+  // The network refuses its sign-in page to this Wizard's connection (Instagram answers data-center servers with HTTP 429,
+  // wizard-social#27): a plain message and one way that works from here, never the browser framing Chrome's error page.
+  function blocked(r){const n=name(r.network),file=r.network!=="reddit";load().then(()=>paint()).catch(()=>{});
+    openSheet(`${n} blocks sign-in here`,`<p class="social-note" role="status">${esc(r.message||n+' blocks sign-in from servers in data centers, which is where this Wizard runs. It works when Wizard runs on a computer at home.')}</p><div class="wz-actions"><button class="wz-button" data-connect="download">${file?`Use ${esc(n)}’s download file instead`:'Paste your subreddits instead'}</button></div>`,r.network)}
   // Instagram, TikTok, Reddit: the Browser app's signed-in browser inside this sheet (its owner handoff). The owner
   // signs in and taps Done there; this sheet then sees the Done and Wizard Social reads the page once and imports it.
   function signin(r){const n=name(r.network),link=safe(r.view_url||r.handoff_url),page=safe(r.page);

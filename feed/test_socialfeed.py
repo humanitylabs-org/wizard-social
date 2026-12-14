@@ -120,7 +120,7 @@ class SocialFeedTests(unittest.TestCase):
         connect._MESSENGER.update(at=0.0, value={})
         base = f'http://127.0.0.1:{self.fake.server_port}'
         grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
-        qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0)
+        qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0, checks=0, blocked=set())
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out) as soon:
             first = self.mcp_tool('social_import_following', {'network': 'instagram'})
             self.assertEqual((first['needs'], first['handoff_url']), ('signin', '/browser/handoff/#fixturefixture0001'))
@@ -187,6 +187,45 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(yt()['needs'], 'allow')
             self.assertEqual(connect.import_following(s.DATA, 'youtube')['added'], 2)  # the fake's request stands in for Allow
             self.assertNotIn('needs', yt())  # imported: the tap imports again, no Allow first
+
+    def test_blocked_signin_page_answers_a_plain_message_not_the_error_page(self):
+        """wizard-social#27: Instagram answers a data-center Wizard's sign-in page with HTTP 429 (Chrome's error page)."""
+        import connect
+        connect._MESSENGER.update(at=0.0, value={})
+        base = f'http://127.0.0.1:{self.fake.server_port}'
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
+        qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0, checks=0, blocked={'instagram.com'})
+        try:
+            with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out):
+                r = self.mcp_tool('social_import_following', {'network': 'instagram'})
+                self.assertEqual((r['needs'], r['handoff_url'], r['view_url']), ('blocked', None, None))  # no frame of the error page
+                self.assertIn('blocks sign-in from servers in data centers', r['message'])
+                self.assertIn('computer at home', r['message'])
+                self.assertEqual(qa_fake_social.BROWSER['checks'], 1)
+                ig = {n['id']: n for n in connect.status(s.DATA)['networks']}['instagram']
+                self.assertEqual((ig['state'], ig['label']), ('blocked', 'Blocked from this server'))
+                self.assertIn('download file', ig['note'])
+                self.assertIsNone(connect.signin_finish(s.DATA, 'instagram'))  # no sign-in left waiting
+                self.assertTrue(self.mcp_tool('social_signin_link', {'network': 'instagram'})['blocked'])  # the agent gets it too
+                # TikTok's page loads: its sheet frames the Browser as before
+                t = self.mcp_tool('social_import_following', {'network': 'tiktok', 'username': 'fixture_tt_me'})
+                self.assertEqual((t['needs'], t['view_url']), ('signin', 'handoff/#fixturefixture0001'))
+                # Once Instagram's page loads again (a home Wizard), the tile and the sheet are back to the sign-in
+                qa_fake_social.BROWSER['blocked'] = set()
+                r = self.mcp_tool('social_import_following', {'network': 'instagram'})
+                self.assertEqual((r['needs'], r['view_url']), ('signin', 'handoff/#fixturefixture0001'))
+                ig = {n['id']: n for n in connect.status(s.DATA)['networks']}['instagram']
+                self.assertNotEqual(ig['state'], 'blocked')
+        finally:
+            qa_fake_social.BROWSER['blocked'] = set()
+
+    def test_blocked_page_detection(self):
+        import connect
+        self.assertTrue(connect._blocked_page({'title': '', 'text': '', 'links': []}))  # headless Chromium on a 429
+        self.assertTrue(connect._blocked_page({'title': 'www.instagram.com', 'text': qa_fake_social.CHROME_429 % 'www.instagram.com'}))
+        self.assertTrue(connect._blocked_page({'title': 'Instagram', 'text': 'Please wait a few minutes before you try again.'}))
+        self.assertFalse(connect._blocked_page({'title': 'Login • Instagram', 'text': 'Log in\nPhone number, username or email'}))
+        self.assertFalse(connect._blocked_page({'title': 'Following', 'text': 'Following', 'links': [{'href': 'https://www.instagram.com/a/'}]}))
 
     def test_connect_status_names_the_shell_for_opening_the_google_app(self):
         """wizard-social#17: on a box that gives this app its own https://<box>:<port>, the Google app is not at
