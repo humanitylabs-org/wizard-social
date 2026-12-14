@@ -221,7 +221,8 @@ class SocialFeedTests(unittest.TestCase):
 
     def test_blocked_page_detection(self):
         import connect
-        self.assertTrue(connect._blocked_page({'title': '', 'text': '', 'links': []}))  # headless Chromium on a 429
+        self.assertFalse(connect._blocked_page({}))  # an empty or odd reader reply never blocks a sign-in
+        self.assertFalse(connect._blocked_page({'title': 'Help', 'text': 'Access denied? Too many requests? Read on.'}))
         self.assertTrue(connect._blocked_page({'title': 'www.instagram.com', 'text': qa_fake_social.CHROME_429 % 'www.instagram.com'}))
         self.assertTrue(connect._blocked_page({'title': 'Instagram', 'text': 'Please wait a few minutes before you try again.'}))
         self.assertFalse(connect._blocked_page({'title': 'Login • Instagram', 'text': 'Log in\nPhone number, username or email'}))
