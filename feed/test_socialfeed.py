@@ -219,6 +219,72 @@ class SocialFeedTests(unittest.TestCase):
         finally:
             qa_fake_social.BROWSER['blocked'] = set()
 
+    def test_x_without_a_key_signs_in_and_reads_posts_in_the_browser(self):
+        """wizard-social#40: no SocialData key, X connects by signing in; the feed reads followed accounts' posts there."""
+        import connect
+        import xbrowser
+        import xpost
+        connect._MESSENGER.update(at=0.0, value={})
+        base = f'http://127.0.0.1:{self.fake.server_port}'
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
+        qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0, checks=0, blocked=set())
+        env = {'WIZARD_GRANTS_FILE': grants, 'SOCIALDATA_API_KEY': ''}
+        with patch.dict(os.environ, env), patch.object(xpost, 'EMBED', base), patch.object(s, 'imported', side_effect=lambda out: out):
+            x = {n['id']: n for n in connect.status(s.DATA)['networks']}['x']
+            self.assertEqual((x['path'], x['state'], x['fetches']), ('signin', 'found', False))
+            self.assertIn('Sign in to X', x['note'])
+            self.assertIn('SocialData', x['note'])
+            first = self.mcp_tool('social_import_following', {'network': 'x'})
+            self.assertEqual((first['needs'], first['page']), ('signin', 'https://x.com/fixture_me/following'))
+            urllib.request.urlopen(urllib.request.Request(base + '/handoff/done', data=b'{}', method='POST'))
+            done = connect.signin_finish(s.DATA, 'x')
+            self.assertEqual(qa_fake_social.BROWSER['last'], {'url': 'https://x.com/fixture_me/following', 'scrolls': 30, 'collect': True})
+            self.assertEqual((done['added'], done['total']), (3, 3))  # home, explore and the owner are not accounts
+            self.assertEqual(sorted(a['account'] for a in sf.accounts(s.DATA, 'x')), qa_fake_social.X_FOLLOWING['3000000001'])
+            self.assertTrue(sf.provider('x', data_dir=s.DATA)[0])
+            run = sf.fetch_network(s.DATA, 'x', None)
+            self.assertEqual((run['posts'], run['error']), (6, ''))  # gus and hal from home, ivy from her profile
+            posts = sf.feed(s.DATA, 'x')['items']
+            self.assertEqual({p['account'] for p in posts}, {'fixture_x_gus', 'fixture_x_hal', 'fixture_x_ivy'})  # no stranger
+            self.assertTrue(all('read in the signed-in browser' in p['text'] and p['url'].startswith('https://x.com/') for p in posts))
+            self.assertEqual(sf.fetch_network(s.DATA, 'x', None)['posts'], 0)  # gentle: no second read within MIN_GAP
+            # The Browser app forgot the sign-in (it restarted): the plain way back, not an error page
+            with sf.db(s.DATA) as c:
+                sf.put(c, 'fetch_state', {})
+            qa_fake_social.BROWSER['page'] = None
+            self.assertEqual(sf.fetch_network(s.DATA, 'x', None)['error'], xbrowser.SIGN_IN_AGAIN)
+            # X refuses its sign-in page to this server: the plain blocked message and the SocialData way instead
+            qa_fake_social.BROWSER['blocked'] = {'x.com'}
+            r = self.mcp_tool('social_import_following', {'network': 'x'})
+            self.assertEqual((r['needs'], r['view_url']), ('blocked', None))
+            self.assertIn('blocks sign-in from servers in data centers', r['message'])
+            qa_fake_social.BROWSER['blocked'] = set()
+        # With a key: SocialData first, exactly as before; the signed-in browser only when SocialData reads nothing
+        with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(xpost, 'EMBED', base):
+            self.assertEqual({n['id']: n for n in connect.status(s.DATA)['networks']}['x']['path'], 'socialdata')
+            with patch.object(xbrowser, 'fetch', side_effect=AssertionError('SocialData works: no browser read')):
+                self.assertGreater(sf.fetch_network(s.DATA, 'x', None)['posts'], 0)
+            qa_fake_social.BROWSER['page'] = 'https://x.com/fixture_me/following'
+            with sf.db(s.DATA) as c:
+                sf.put(c, 'fetch_state', {})
+                sf.put(c, 'watermarks', {})
+                c.execute("DELETE FROM posts WHERE network='x'")
+            with patch.object(sf, '_fetch_x_socialdata', side_effect=RuntimeError('Provider HTTP 402')):
+                run = sf.fetch_network(s.DATA, 'x', None)
+            self.assertEqual(run['posts'], 6)
+
+    def test_x_post_links_and_their_time(self):
+        import xbrowser
+        links = [{'href': 'https://x.com/Gus/status/1866000000000000000'}, {'href': 'https://x.com/gus/status/1866000000000000000/photo/1'},
+                 {'href': 'https://twitter.com/hal/status/20'}, {'href': 'https://x.com/gus/status/1866000000000000000'}, 'odd', {}]
+        self.assertEqual(xbrowser.post_links(links), [('gus', '1866000000000000000'), ('hal', '20')])
+        self.assertEqual(xbrowser.posted_at('1866000000000000000').year, 2024)
+        self.assertIsNone(xbrowser.posted_at('20'))
+        state = {}
+        follows = [{'account': a} for a in ('c', 'a', 'b', 'd')]
+        self.assertEqual([u for u, _ in xbrowser.pages(follows, state)], ['https://x.com/home', 'https://x.com/a', 'https://x.com/b', 'https://x.com/c'])
+        self.assertEqual([u for u, _ in xbrowser.pages(follows, state)][1:], ['https://x.com/d', 'https://x.com/a', 'https://x.com/b'])
+
     def test_blocked_page_detection(self):
         import connect
         self.assertFalse(connect._blocked_page({}))  # an empty or odd reader reply never blocks a sign-in

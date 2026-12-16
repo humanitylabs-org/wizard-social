@@ -30,11 +30,13 @@ and never ask for a data-download file before trying it:
    (`connected`, `found`, `connect`), the owner's own `handle` when the box already knows it and `handle_from`
    (`messenger`, `import` or `owner`). Never ask for a handle the box already found.
 2. `social_import_following {network}` for each network not connected yet; add `username` only when status had no
-   handle (ask the owner for it once). YouTube goes through the Google app, X through SocialData by username,
+   handle (ask the owner for it once). YouTube goes through the Google app, X through SocialData by username when
+   a SocialData key is set (without one, X signs in like Instagram below: free, and the feed then reads X posts in
+   that signed-in browser, read-only; X may lock accounts it sees reading automatically, more likely on a server),
    Bluesky and Mastodon through their public API. A second import adds no duplicates. The answer may say what is
    missing: `needs: allow` (the owner allows Social once in the Google app), `needs: google` (connect Google in
    the Google app), `needs: username`, `needs: key` (a SocialData key under More ways and settings), `needs: signin`.
-3. Instagram, TikTok and Reddit show a following list only to the signed-in owner. `social_import_following
+3. Instagram, TikTok, Reddit (and X without a SocialData key) show a following list only to the signed-in owner. `social_import_following
    {network}` answers `needs: signin` with `handoff_url`: the Browser app's signed-in browser, opened on that network's
    following page (its sign-in first). Send the owner that link once per network (it lasts 15 minutes); they sign in
    themselves and tap **Done, give it back**. Then call `social_import_following {network}` again: Social reads

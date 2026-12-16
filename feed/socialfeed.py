@@ -8,7 +8,7 @@ How it works, read-only:
  * The box fetches those accounts' public posts itself on a schedule (every 2 h by default, per network), newest only,
    with a watermark per network. YouTube: the free channel feeds (videos and the UUSH Shorts playlist). Reddit: one
    `.rss` request for many subreddits joined with `+`. Bluesky and Mastodon: their own public APIs. X: SocialData
-   (SOCIALDATA_API_KEY). Instagram and TikTok: Apify (APIFY_TOKEN). A network whose provider is missing is "Not
+   (SOCIALDATA_API_KEY), or without a key the owner's signed-in browser (xbrowser.py, #40). Instagram and TikTok: Apify (APIFY_TOKEN). A network whose provider is missing is "Not
    connected" and never shows placeholder posts. Each run keeps a raw receipt and its provider cost.
  * The owner's feed rules (plain words, per network and for All) are asked to Jev for every post; posts below the
    pass mark are left out and listed under Filtered out with the reason. The agent reads and sets them through MCP
@@ -124,10 +124,11 @@ def put(c, key, value):
 
 
 # ----- providers -----
-def provider(network, portal=False):
+def provider(network, portal=False, data_dir=None):
     """(connected, what connects it)."""
-    if network == 'x':
-        return bool(os.environ.get('SOCIALDATA_API_KEY')), 'Add a SocialData API key in Social’s settings (Following).'
+    if network == 'x':  # a SocialData key, or the owner signed in to X in their Wizard's browser (#40)
+        return (bool(os.environ.get('SOCIALDATA_API_KEY') or (data_dir and x_signed_in(data_dir))),
+                'Sign in to X on the Connect screen (free), or add a SocialData API key in Social’s settings (Following).')
     if network in ('instagram', 'tiktok'):
         return bool(os.environ.get('APIFY_TOKEN')), 'Add an Apify token in Social’s settings (Following).'
     if network == 'wizard-social':
@@ -349,7 +350,33 @@ def fetch_mastodon(follows, since, receipt):
     return posts, errors, 0.0
 
 
-def fetch_x(follows, since, receipt):
+def x_signed_in(data_dir):
+    """The owner signed in to X in their Wizard's browser and Social read who they follow there (#40)."""
+    with db(data_dir) as c:
+        return bool(get(c, 'x_signin', {}).get('at'))
+
+
+def fetch_x(follows, since, receipt, state=None):
+    """SocialData when a key is set; the owner's signed-in browser without one, or when SocialData read nothing (#40)."""
+    import xbrowser
+    data_dir = follows[0].get('_data_dir') if follows else None
+    signed = bool(data_dir and x_signed_in(data_dir))
+    if not os.environ.get('SOCIALDATA_API_KEY'):
+        return xbrowser.fetch(follows, since, receipt, state if state is not None else {}, data_dir)
+    try:
+        posts, errors, cost = _fetch_x_socialdata(follows, since, receipt)
+    except Exception as e:  # noqa: BLE001 - SocialData failing is the fallback's cue
+        if not signed:
+            raise
+        posts, errors, cost = [], [str(e)[:200]], 0.0
+    if posts or not signed:
+        return posts, errors, cost
+    receipt('x-fallback', {'socialdata_errors': errors[:3]})
+    more, errs, _ = xbrowser.fetch(follows, since, receipt, state if state is not None else {}, data_dir)
+    return more, errors + errs, cost
+
+
+def _fetch_x_socialdata(follows, since, receipt):
     import xpool
     key = os.environ.get('SOCIALDATA_API_KEY', '')
     posts, errors, cost = [], [], 0.0
@@ -961,7 +988,7 @@ def fetch_network(data_dir, network, server, portal=False):
 
 
 def _fetch_network(data_dir, network, server, portal=False):
-    ok, _why = provider(network, portal)
+    ok, _why = provider(network, portal, data_dir)
     with db(data_dir) as c:
         follows = [dict(r, _data_dir=str(data_dir)) for r in c.execute('SELECT * FROM follows WHERE network=? AND enabled=1', (network,))]
         marks = get(c, 'watermarks', {})
@@ -981,7 +1008,7 @@ def _fetch_network(data_dir, network, server, portal=False):
             posts, errors, cost = fetch_reddit(follows, since, receipt, st)
         elif network == 'wizard-social':
             posts, errors, cost = fetch_wizard_social(follows, since, receipt, server)
-        elif network in ('instagram', 'tiktok'):
+        elif network in ('instagram', 'tiktok', 'x'):
             posts, errors, cost = FETCH[network](follows, since, receipt, st)
         else:
             posts, errors, cost = FETCH[network](follows, since, receipt)
@@ -1033,7 +1060,7 @@ def tick(data_dir, server, portal=False):
             due = get(c, 'due', {})
             nets = [r[0] for r in c.execute('SELECT DISTINCT network FROM follows WHERE enabled=1')]
         for n in nets:
-            if due.get(n, 0) <= time.time() and provider(n, portal)[0]:
+            if due.get(n, 0) <= time.time() and provider(n, portal, data_dir)[0]:
                 out.append(fetch_network(data_dir, n, server, portal))
         rank_pending(data_dir, server)
     except Exception as e:  # noqa: BLE001
@@ -1046,7 +1073,7 @@ def checking(data_dir, network=None, portal=False):
     shows them as being checked (the refresh button stays busy until each is done)."""
     with db(data_dir) as c:
         nets = [r[0] for r in c.execute('SELECT DISTINCT network FROM follows WHERE enabled=1')]
-    nets = [n for n in nets if (network in (None, 'all', n)) and provider(n, portal)[0]]
+    nets = [n for n in nets if (network in (None, 'all', n)) and provider(n, portal, data_dir)[0]]
     CHECKING.update(nets)
     return nets
 
@@ -1075,7 +1102,7 @@ def networks(data_dir, portal=False):
     for n in ORDER:
         if n == 'wizard-social' and not portal:
             continue
-        ok, why = provider(n, portal)
+        ok, why = provider(n, portal, data_dir)
         cnt = counts.get(n, {})
         run = last.get(n) or {}
         # Due now (an import sets due=0; a run sets the next time when it ends): the feed loop is fetching it, so the page

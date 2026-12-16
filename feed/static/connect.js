@@ -1,7 +1,8 @@
 'use strict';
 // Connect your networks (humanitylabs-org/wizard-social#11, on for everyone).
 // One tile per network says its state in plain words and a tap runs that network's best path on the box
-// (feed/connect.py): YouTube through the Google app, X through SocialData by the username Messenger already knows,
+// (feed/connect.py): YouTube through the Google app, X through SocialData by the username Messenger already knows
+// (without a SocialData key: a sheet with both ways, signing in to X in the Wizard's browser or adding a key, #40),
 // Bluesky/Mastodon from the public API, Instagram/TikTok/Reddit by a sign-in the owner does themselves and their agent
 // reading the following page once, read-only. Uploads, pasted handles, intervals and keys sit under "More ways and settings".
 // Uses app.js globals at call time: api, toast, esc, safe, icon, SocialUI.
@@ -32,7 +33,10 @@ window.ConnectUI=(()=>{
   async function run(id,body){if(busy.has(id))return;busy.add(id);paint();let r;try{r=await api('connect/import',{network:id,...body},{timeout:120000})}finally{busy.delete(id);paint()}
     if(r.needs)return needs(r);closeSheet();toast(added(r));await load();paint();watch();return r}
   async function act(what,id){
-    if(what==='tap')return id==='youtube'&&st?.networks.find(n=>n.id===id)?.needs==='allow'?allow({network:id}):run(id,{});
+    const net=st?.networks.find(n=>n.id===id);
+    if(what==='tap')return id==='youtube'&&net?.needs==='allow'?allow({network:id}):id==='x'&&net?.path==='signin'&&net.state!=='connected'&&net.state!=='blocked'?xWays():run(id,{});
+    if(what==='xsignin'){closeSheet();return run('x',{})}
+    if(what==='key'){closeSheet();opts.more=true;paint();host?.querySelector('.social-connect-keys')?.scrollIntoView({block:'center'});return}
     if(what==='allow')return allowAgain();
     if(what==='feed')return opts.feed?.();
     // A sign-in page blocked from this server (#27): the network's own download file under More ways, its steps open.
@@ -60,8 +64,10 @@ window.ConnectUI=(()=>{
     toast(r.message||'Could not import')}
   // The network refuses its sign-in page to this Wizard's connection (Instagram answers data-center servers with HTTP 429,
   // wizard-social#27): a plain message and one way that works from here, never the browser framing Chrome's error page.
+  // X with no SocialData key (#40): both ways side by side, the free sign-in first, with X's risk said plainly.
+  function xWays(){openSheet('Connect X',`<p class="social-note">Two ways to read who you follow on X and their posts. Read-only: Social never posts, likes or follows.</p><div class="wz-actions"><button class="wz-button" data-connect="xsignin">Sign in to X · free</button><button class="wz-button quiet" data-connect="key">Add a SocialData key · paid</button></div><p class="social-note"><strong>Sign in to X</strong>: your Wizard's own browser reads a few X pages every couple of hours. X may block or lock accounts it sees reading automatically, more likely when Wizard runs on a server (VPS) than on a computer at home.</p><p class="social-note"><strong>SocialData</strong>: a few cents a month for a normal follow list, and the most reliable. With both, SocialData comes first.</p>`,'x')}
   function blocked(r){const n=name(r.network),file=r.network!=="reddit";load().then(()=>paint()).catch(()=>{});
-    openSheet(`${n} blocks sign-in here`,`<p class="social-note" role="status">${esc(r.message||n+' blocks sign-in from servers in data centers, which is where this Wizard runs. It works when Wizard runs on a computer at home.')}</p><div class="wz-actions"><button class="wz-button" data-connect="download">${file?`Use ${esc(n)}’s download file instead`:'Paste your subreddits instead'}</button></div>`,r.network)}
+    openSheet(`${n} blocks sign-in here`,`<p class="social-note" role="status">${esc(r.message||n+' blocks sign-in from servers in data centers, which is where this Wizard runs. It works when Wizard runs on a computer at home.')}</p><div class="wz-actions">${r.network==='x'?'<button class="wz-button" data-connect="key">Add a SocialData key instead</button>':`<button class="wz-button" data-connect="download">${file?`Use ${esc(n)}’s download file instead`:'Paste your subreddits instead'}</button>`}</div>`,r.network)}
   // Instagram, TikTok, Reddit: the Browser app's signed-in browser inside this sheet (its owner handoff). The owner
   // signs in and taps Done there; this sheet then sees the Done and Wizard Social reads the page once and imports it.
   function signin(r){const n=name(r.network),link=safe(r.view_url||r.handoff_url),page=safe(r.page);
