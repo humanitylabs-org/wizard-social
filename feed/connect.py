@@ -5,7 +5,8 @@ that network when the box already knows it (Messenger's signed-in accounts, or a
 read who they follow:
 
 - YouTube: the Google app (`uses: [wizard-google]`), one tap; the first time the owner allows it once.
-- X: the owner's username, read through SocialData's public following list (no sign-in).
+- X: the owner's username, read through SocialData's public following list (no sign-in) when a SocialData key is set;
+  without one, a sign-in like Instagram's in the Wizard's own browser (#40), which also reads the posts (xbrowser.py).
 - Bluesky / Mastodon: the public API, as before.
 - Instagram / TikTok / Reddit: a following list only shows to the signed-in owner, so the agent reads it once from a
   page the owner signed in to (read-only) and hands the names to `import_following(accounts=[...])`.
@@ -35,7 +36,9 @@ SIGNIN = {  # where the owner's own following list is, once signed in (the agent
     'instagram': ('https://www.instagram.com/accounts/login/', 'https://www.instagram.com/{u}/following/'),
     'tiktok': ('https://www.tiktok.com/login', 'https://www.tiktok.com/@{u}/following'),
     'reddit': ('https://www.reddit.com/login/', 'https://www.reddit.com/subreddits/mine/'),
+    'x': ('https://x.com/i/flow/login', 'https://x.com/{u}/following'),  # without a SocialData key (#40)
 }
+FOLLOW_SCROLLS = {'x': 30}  # X's following list keeps only the rows in view: one screen per scroll, links collected
 
 
 # ----- the owner's own handles the box already knows -----
@@ -93,8 +96,17 @@ def found(data_dir, known=None):
     return out
 
 
+def x_by_signin():
+    """X goes through the owner's own sign-in when there is no SocialData key (#40)."""
+    return not os.environ.get('SOCIALDATA_API_KEY')
+
+
+def by_signin(network):
+    return network in SIGNIN and (network != 'x' or x_by_signin())
+
+
 def path_of(network, google):
-    return {'youtube': 'google' if google else 'paste', 'x': 'socialdata', 'bluesky': 'public', 'mastodon': 'public',
+    return {'youtube': 'google' if google else 'paste', 'x': 'signin' if x_by_signin() else 'socialdata', 'bluesky': 'public', 'mastodon': 'public',
             'instagram': 'signin', 'tiktok': 'signin', 'reddit': 'signin'}[network]
 
 
@@ -124,7 +136,11 @@ def status(data_dir, known=None):
         else:
             state, label = 'connect', 'Connect'
         note = ''
-        if not r['provider']:
+        if n == 'x' and state == 'blocked':
+            note = 'Tap for another way: a SocialData key.'
+        elif n == 'x' and p == 'signin' and not r['accounts']:
+            note = 'Sign in to X in your Wizard\'s browser (free), or add a SocialData key (paid, most reliable).'
+        elif not r['provider']:
             note = r['not_connected']
         elif state == 'blocked':
             note = (f'Tap for another way: {r["name"]}\'s download file.' if n in ('instagram', 'tiktok') else
@@ -191,9 +207,14 @@ FOLLOW_LINK = {  # who the owner follows, as links on their own signed-in page
     'instagram': re.compile(r'^https?://(?:www\.)?instagram\.com/([A-Za-z0-9._]{1,30})/?$'),
     'tiktok': re.compile(r'^https?://(?:www\.)?tiktok\.com/@([A-Za-z0-9._]{2,24})/?$'),
     'reddit': re.compile(r'^https?://(?:www\.|old\.|new\.)?reddit\.com/r/([A-Za-z0-9_]{2,21})/?$'),
+    'x': re.compile(r'^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/?$'),
 }
 NOT_ACCOUNTS = {'accounts', 'explore', 'reels', 'reel', 'direct', 'p', 'stories', 'about', 'legal', 'developer', 'web',
-                'emails', 'challenge', 'privacy', 'terms', 'directory', 'session', 'login', 'popular', 'all'}
+                'emails', 'challenge', 'privacy', 'terms', 'directory', 'session', 'login', 'popular', 'all',
+                # X's own pages (#40)
+                'home', 'notifications', 'messages', 'i', 'settings', 'search', 'compose', 'tos', 'signup', 'logout',
+                'jobs', 'premium', 'premium_sign_up', 'communities', 'lists', 'bookmarks', 'grok', 'hashtag', 'intent',
+                'share', 'account', 'download', 'x', 'twitter', 'help', 'verified'}
 
 
 def _browser(method, path, body=None):
@@ -285,7 +306,7 @@ def signin_link(data_dir, network, known=None, handle=None):
     page (its sign-in page first when the owner is signed out). Without a Browser app, the owner signs in on the page
     itself and their agent reads it. When the network blocks that page from this Wizard's connection, it answers
     `blocked` with a plain message instead of a link to an error page."""
-    if network not in SIGNIN:
+    if not by_signin(network):
         raise ValueError(f'{sf.NETWORKS.get(network, network)} needs no sign-in: import it with its username.')
     handle = handle or found(data_dir, known).get(network, (None, None))[0]
     login, page = SIGNIN[network][0], _page(network, handle)
@@ -343,7 +364,8 @@ def signin_finish(data_dir, network):
             return {'network': network, 'waiting': True, 'reading': True, 'active': False, 'handoff_url': None}
         sf.put(c, 'signin', dict(pending, reading=time.time()))
     try:
-        d = _browser('POST', READ_PATH, {'url': pending['page'], 'scrolls': 20})
+        d = _browser('POST', READ_PATH, {'url': pending['page'], 'scrolls': FOLLOW_SCROLLS.get(network, 20),
+                                         **({'collect': True} if network in FOLLOW_SCROLLS else {})})
     finally:
         with sf.db(data_dir) as c:
             sf.put(c, 'signin', {})
@@ -353,6 +375,9 @@ def signin_finish(data_dir, network):
     out = sf.import_follows(data_dir, network, text='\n'.join(names))
     if pending.get('handle'):
         remember(data_dir, network, pending['handle'], 'import')
+    if network == 'x':  # the feed now reads X's posts in this same signed-in browser (xbrowser.py)
+        with sf.db(data_dir) as c:
+            sf.put(c, 'x_signin', {'handle': pending.get('handle'), 'at': time.time()})
     return dict(out, via=f'your signed-in {sf.NETWORKS[network]} page')
 
 
@@ -387,7 +412,7 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
     handle, src = (sf._norm_handle(network, typed), 'owner') if typed else found(data_dir, known).get(network, (None, None))
     if typed and not handle:
         raise ValueError(f'That is not a {sf.NETWORKS[network]} username.')
-    if network in SIGNIN:
+    if by_signin(network):
         done = None if typed else signin_finish(data_dir, network)
         if done and not done.get('waiting'):
             return done
@@ -403,10 +428,7 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
         return dict(link, needs='signin', message=f'{sf.NETWORKS[network]} shows who you follow only when you are signed in.')
     if not handle:
         return {'network': network, 'needs': 'username', 'message': f'Your {sf.NETWORKS[network]} username, once.'}
-    if network == 'x':
-        if not os.environ.get('SOCIALDATA_API_KEY'):
-            return {'network': network, 'needs': 'key', 'handle': handle,
-                    'message': 'Add a SocialData API key (More ways and settings) to read who you follow on X.'}
+    if network == 'x':  # with a SocialData key (without one, the sign-in above)
         rows = x_following(handle, receipt)
         out = sf.add_accounts(data_dir, network, rows, 'follows of @' + handle)
     else:  # bluesky, mastodon: their public API

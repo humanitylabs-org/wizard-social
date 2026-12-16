@@ -30,7 +30,7 @@ import xpost  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.13'
+VERSION = '0.4.14'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
@@ -225,8 +225,9 @@ CONNECT_TOOLS = [
                                                      'when the owner asks to connect their socials.',
      'inputSchema': {'type': 'object', 'properties': {}}},
     {'name': 'social_import_following', 'description': 'Import who the owner follows on one network by its best path: YouTube through the '
-                                                       'Google app, X through SocialData by username, Bluesky and Mastodon from the public API. '
-                                                       'Leave username out when social_connect_status found it. Instagram, TikTok and Reddit show '
+                                                       'Google app, X through SocialData by username when a SocialData key is set, Bluesky and Mastodon from '
+                                                       'the public API. Leave username out when social_connect_status found it. Instagram, TikTok, '
+                                                       'Reddit and X without a SocialData key (path: signin) show '
                                                        'a following list only to the signed-in owner: the first call answers needs: signin with '
                                                        'handoff_url (the Browser app\'s signed-in browser); send it to the owner once, and after '
                                                        'they tap Done call this again: Social reads that page once itself (read-only, never '
@@ -237,7 +238,8 @@ CONNECT_TOOLS = [
                                                       'username': {'type': 'string', 'maxLength': 120},
                                                       'accounts': {'type': 'array', 'items': {'type': 'string', 'maxLength': 120}, 'maxItems': 2000}},
                      'required': ['network']}},
-    {'name': 'social_signin_link', 'description': "Where the owner signs in to Instagram, TikTok or Reddit so their following list can be read once: "
+    {'name': 'social_signin_link', 'description': "Where the owner signs in to Instagram, TikTok, Reddit or X (X only without a SocialData key; Social then "
+                                                  "also reads X posts there, read-only) so their following list can be read once: "
                                                   "the Browser app's handoff link (handoff_url) when this Wizard has one, plus the page read afterwards. "
                                                   'Send the owner at most one link per network; after their Done, social_import_following '
                                                   'with that network imports it.',

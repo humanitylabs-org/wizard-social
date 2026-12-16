@@ -16,6 +16,8 @@ Served by qa_fake_server.py. Point Wizard Social at it with:
                                                        /consumer/v1/read): its fixture viewer at /browser/handoff/ has a
                                                        "Done, give it back" button; the following page then links the
                                                        three IG_ACCOUNTS (TikTok: TT_ACCOUNTS, Reddit: 2 subreddits)
+  (X without a SocialData key, #40: the Browser's x.com reads show @fixture_me's following page and timelines whose
+   posts the /tweet-result embed serves; see x_browser_page)
   SOCIAL_FAKE_BLOCKED=instagram.com[,tiktok.com]      (on this fake) the Browser's read of that sign-in page shows Chrome's
                                                        "HTTP ERROR 429" page, as Instagram does to a data-center Wizard (#27)
 Every account posts a few synthetic posts; one post per X and Instagram account is about crypto, so a rule like
@@ -115,11 +117,46 @@ X_SOCIALDATA_ONLY = {X_FX_PRIVATE: {'id_str': X_FX_PRIVATE, 'full_text': 'A fixt
                                     'tweet_created_at': '2026-12-02T08:00:00Z', 'user': {'screen_name': 'fixture_private', 'name': 'Fixture Private'}}}
 
 
+# X read in the owner's signed-in browser (wizard-social#40): @fixture_me's following page links X_FOLLOWING; the home
+# timeline and each profile link recent posts (real-looking X post numbers, so their time is in the number) that X's
+# embed (/tweet-result) then serves. @fixture_stranger is on the home timeline but not followed.
+X_BROWSER_POSTS = {}
+X_EPOCH_MS = 1288834974657
+
+
+def _x_post_id(handle, i):
+    ms = int((_now(10 + _num(handle) % 50 + 45 * i)).timestamp() * 1000)
+    return str(((ms - X_EPOCH_MS) << 22) + _num(handle) * 10 + i)
+
+
+def x_browser_page(url):
+    path = urlsplit(url).path.rstrip('/')
+    nav = [{'href': 'https://x.com/home', 'text': 'Home'}, {'href': 'https://x.com/explore', 'text': 'Explore'},
+           {'href': 'https://x.com/fixture_me', 'text': 'Profile'}]
+    if path.endswith('/following'):
+        people = X_FOLLOWING[X_USERS['fixture_me']]
+        return {'title': 'People followed by @fixture_me / X', 'text': 'Following',
+                'links': nav + [{'href': f'https://x.com/{n}', 'text': '@' + n} for n in people]}
+    authors = (['fixture_x_gus', 'fixture_x_hal', 'fixture_stranger'] if path == '/home' else [path.strip('/')])
+    links = []
+    for a in authors:
+        for i in range(2):
+            pid = _x_post_id(a, i)
+            X_BROWSER_POSTS[pid] = {'__typename': 'Tweet', 'id_str': pid, 'lang': 'en', 'entities': {},
+                                    'text': f'{a} wrote this on X, read in the signed-in browser (post {i + 1}).',
+                                    'created_at': _iso(10 + _num(a) % 50 + 45 * i).replace('Z', '.000Z'),
+                                    'user': {'screen_name': a, 'name': a.replace('_', ' ').title(),
+                                             'profile_image_url_https': f'https://picsum.photos/seed/fxav{_num(a) % 7}/96/96'}}
+            links += [{'href': f'https://x.com/{a}', 'text': '@' + a}, {'href': f'https://x.com/{a}/status/{pid}', 'text': f'{i + 1}h'},
+                      {'href': f'https://x.com/{a}/status/{pid}/analytics', 'text': ''}]
+    return {'title': 'Home / X' if path == '/home' else f'{path.strip("/")} / X', 'text': 'Home', 'links': nav + links}
+
+
 def handle_x_post(h, path, q):
     """X's embed endpoint and SocialData's single post and replies (wizard-social#39); False for any other path."""
     if path == '/tweet-result':
         CALLS.append(f"{path}?id={q.get('id', '')}")
-        post = X_EMBED.get(q.get('id', ''))
+        post = X_EMBED.get(q.get('id', '')) or X_BROWSER_POSTS.get(q.get('id', ''))
         return _send(h, 200, post) if post else _send(h, 404, '<!DOCTYPE html><html><title>X / ?</title></html>', 'text/html')
     m = re.fullmatch(r'/twitter/tweets/(\d+)(/comments)?', path)
     if not m:
@@ -362,8 +399,11 @@ def handle_browser(h, path, body):
     else:  # the look at the page right after the sign-in starts
         BROWSER['checks'] += 1
     CALLS.append('read ' + url)
+    BROWSER['last'] = body or {}
     if _blocked(site):
         return _send(h, 200, {'title': site, 'url': 'chrome-error://chromewebdata/', 'text': CHROME_429 % site, 'links': []})
+    if site == 'x.com':  # Sign in to X without a SocialData key (wizard-social#40)
+        return _send(h, 200, dict(x_browser_page(url), url=url))
     if 'instagram.com' in site:
         names = ['https://www.instagram.com/%s/' % a for a in IG_ACCOUNTS] + ['https://www.instagram.com/explore/']
     elif 'tiktok.com' in site:

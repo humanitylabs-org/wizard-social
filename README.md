@@ -28,7 +28,8 @@ What it does with your data:
   posts, likes or signs in to those networks on its own.
 - Free public feeds cover YouTube, Reddit, Bluesky and Mastodon. X (SocialData) and Instagram/TikTok (Apify, capped at
   $0.50 a run) use your own optional keys; with none, the free networks still work. Every run keeps a receipt and its
-  cost.
+  cost. X also works with no key: sign in to X once in your Wizard's browser and Social reads a few X pages there
+  every couple of hours, read-only (X may lock accounts it sees reading automatically, more likely on a server).
 - Everything stays in the app's own data folder on your Wizard.
 
 The invite-only Wizard Social network is one more network in the switcher, with its own screens inside the app
