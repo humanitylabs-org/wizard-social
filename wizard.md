@@ -7,7 +7,7 @@ category: app
 version: 0.4.8
 summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon and Wizard Social in one feed your agent ranks.
 personal_data: reads who you follow and their public posts
-tags: [social]
+tags: [communication]
 license: UNLICENSED
 icon: feed/static/icon.png
 source: https://github.com/humanitylabs-org/wizard-social
