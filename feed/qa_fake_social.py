@@ -7,6 +7,9 @@ Served by qa_fake_server.py. Point Wizard Social at it with:
   SOCIAL_MASTODON_BASE=http://<host>:<port>           /api/v1/accounts/...
   SOCIAL_APIFY_BASE=http://<host>:<port>  + APIFY_TOKEN=fixture   Instagram and TikTok
   SOCIAL_SOCIALDATA_SEARCH=http://<host>:<port>/twitter/search + SOCIALDATA_API_KEY=fixture   X
+  SOCIAL_X_EMBED_BASE=http://<host>:<port>            X's public embed (/tweet-result) for one post opened from its link
+                                                       (/?post=<link>, #39): ids 20 and 1900000000000000001 (photo, quote,
+                                                       3 replies via SocialData); 1900000000000000002 only via SocialData
   WIZARD_GRANTS_FILE=<file from --grants>              the Google app's /consumer/v1 (YouTube subscriptions) and
                                                        Messenger's /consumer/v1/own-accounts (X @fixture_me, Instagram)
                                                        and the Browser app's sign-in handoff (/consumer/v1/handoff,
@@ -84,6 +87,54 @@ def _num(s):
     return sum(ord(c) for c in s)
 
 
+# One X post opened from its link (wizard-social#39): X's public embed (/tweet-result, no key) and SocialData's
+# single-post lookup and replies (/twitter/tweets/<id>[/comments]). 20 is @jack's first post as the embed serves it;
+# X_FX_POST has a photo, a quoted post and 3 replies (2 per page); X_FX_PRIVATE is gone from the embed (a protected
+# account) but SocialData has it; any other id is gone from both.
+X_FX_POST, X_FX_PRIVATE = '1900000000000000001', '1900000000000000002'
+_FX_PIC = 'https://picsum.photos/seed/fxpost/800/600'
+X_EMBED = {
+    '20': {'__typename': 'Tweet', 'id_str': '20', 'text': 'just setting up my twttr', 'lang': 'en', 'created_at': '2006-03-21T20:50:14.000Z',
+           'favorite_count': 326956, 'conversation_count': 19255, 'entities': {},
+           'user': {'id_str': '12', 'name': 'jack', 'screen_name': 'jack', 'is_blue_verified': True,
+                    'profile_image_url_https': 'https://picsum.photos/seed/fxjack/96/96'}},
+    X_FX_POST: {'__typename': 'Tweet', 'id_str': X_FX_POST, 'text': 'Fixture post with a photo, quoting a friend. https://t.co/fxpic', 'lang': 'en',
+                'created_at': '2026-12-01T10:00:00.000Z', 'favorite_count': 12, 'conversation_count': 3,
+                'entities': {'media': [{'url': 'https://t.co/fxpic'}]},
+                'mediaDetails': [{'type': 'photo', 'media_url_https': _FX_PIC, 'url': 'https://t.co/fxpic'}],
+                'user': {'name': 'Fixture Poster', 'screen_name': 'fixture_poster', 'profile_image_url_https': 'https://picsum.photos/seed/fxav/96/96'},
+                'quoted_tweet': {'__typename': 'Tweet', 'id_str': '1800000000000000009', 'text': 'The quoted fixture post.',
+                                 'created_at': '2026-11-30T09:00:00.000Z',
+                                 'user': {'name': 'Fixture Friend', 'screen_name': 'fixture_friend'}}},
+}
+X_REPLIES = {X_FX_POST: [{'id_str': str(1900000000000000100 + i), 'full_text': f'@fixture_poster Fixture reply {i + 1}.', 'lang': 'en',
+                          'tweet_created_at': '2026-12-01T11:0%d:00Z' % i, 'in_reply_to_status_id_str': X_FX_POST,
+                          'in_reply_to_screen_name': 'fixture_poster',
+                          'user': {'screen_name': f'fixture_replier{i + 1}', 'name': f'Fixture Replier {i + 1}'}} for i in range(3)]}
+X_SOCIALDATA_ONLY = {X_FX_PRIVATE: {'id_str': X_FX_PRIVATE, 'full_text': 'A fixture post only SocialData can read.', 'lang': 'en',
+                                    'tweet_created_at': '2026-12-02T08:00:00Z', 'user': {'screen_name': 'fixture_private', 'name': 'Fixture Private'}}}
+
+
+def handle_x_post(h, path, q):
+    """X's embed endpoint and SocialData's single post and replies (wizard-social#39); False for any other path."""
+    if path == '/tweet-result':
+        CALLS.append(f"{path}?id={q.get('id', '')}")
+        post = X_EMBED.get(q.get('id', ''))
+        return _send(h, 200, post) if post else _send(h, 404, '<!DOCTYPE html><html><title>X / ?</title></html>', 'text/html')
+    m = re.fullmatch(r'/twitter/tweets/(\d+)(/comments)?', path)
+    if not m:
+        return False
+    if not h.headers.get('Authorization', '').startswith('Bearer '):
+        return _send(h, 401, {'message': 'missing key'})
+    CALLS.append(path + ('?cursor=' + q['cursor'] if q.get('cursor') else ''))
+    if m[2]:
+        page = int(q.get('cursor') or 0)
+        rows = X_REPLIES.get(m[1], [])
+        return _send(h, 200, {'tweets': rows[page * 2:page * 2 + 2], 'next_cursor': str(page + 1) if (page + 1) * 2 < len(rows) else None})
+    post = X_SOCIALDATA_ONLY.get(m[1])
+    return _send(h, 200, post) if post else _send(h, 404, {'status': 'error', 'message': 'Tweet not found'})
+
+
 def x_posts(handles):
     """Synthetic X search rows shaped like SocialData's: photos, a long post, a quote, a reply and a native repost
     (wizard-social#18). Pictures are public placeholder photos (https, as the app's CSP allows only https images)."""
@@ -149,6 +200,8 @@ def handle_get(h):
             return _send(h, 401, {'error': 'a Wizard app grant (X-Wizard-Grant) is required'})
         return _send(h, 200, {'active': bool(BROWSER['session']) and not BROWSER['done'], 'owner_done': BROWSER['done'],
                               'owner_opened': bool(BROWSER['session']), 'session_id': BROWSER['session']})
+    if handle_x_post(h, path, q):
+        return True
     if path == '/twitter/friends/list':  # SocialData: who a user follows (public), by user id
         if not h.headers.get('Authorization', '').startswith('Bearer '):
             return _send(h, 401, {'message': 'missing key'})

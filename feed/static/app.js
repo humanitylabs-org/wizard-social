@@ -39,8 +39,8 @@ async function loadNetwork(){try{net=await api('network?check=1',undefined,{time
 async function connectPortal(f){const portal=String(new FormData(f).get('portal')||'').trim();if(!portal)return toast('Enter your portal address');toast('Asking your portal…');net=await api('network',{portal},{timeout:40000});render()}
 function render(){
   const connect=route==='following'&&ConnectUI.on; // wizard-social#11: Following opens on the Connect screen, today's list under its fold
-  $('#app').innerHTML=`<div class="wz-app"><header class="wz-head"><h1>Social</h1></header>${tabs()}<main class="wz-scroll" id="content">${route==='feed'?'<div class="social-host"></div>':route==='network'?networkPanel():connect?'<section class="wz-sec social-connect-host"></section>':'<section class="wz-sec social-following-host"></section>'+keysPanel()}</main></div>`;
-  bind();if(route==='feed')SocialUI.open($('.social-host'));else if(route==='network'){SocialUI.close();if(!net)loadNetwork()}else if(connect){SocialUI.close();ConnectUI.paint($('.social-connect-host'),{keys:window.ConnectKeys,feed:()=>navigate('feed')})}else{SocialUI.close();SocialUI.sources($('.social-following-host'));if(!keys)loadKeys()}}
+  $('#app').innerHTML=`<div class="wz-app"><header class="wz-head"><h1>Social</h1></header>${tabs()}<main class="wz-scroll" id="content">${route==='post'?'<div class="social-post-host"></div>':route==='feed'?'<div class="social-host"></div>':route==='network'?networkPanel():connect?'<section class="wz-sec social-connect-host"></section>':'<section class="wz-sec social-following-host"></section>'+keysPanel()}</main></div>`;
+  bind();if(route==='post')SocialUI.post($('.social-post-host'),postLink());else if(route==='feed')SocialUI.open($('.social-host'));else if(route==='network'){SocialUI.close();if(!net)loadNetwork()}else if(connect){SocialUI.close();ConnectUI.paint($('.social-connect-host'),{keys:window.ConnectKeys,feed:()=>navigate('feed')})}else{SocialUI.close();SocialUI.sources($('.social-following-host'));if(!keys)loadKeys()}}
 // The keys inside the Connect screen's "More ways and settings" fold.
 window.ConnectKeys=el=>{const show=()=>{if(!el.isConnected)return;el.innerHTML=keysPanel();const f=el.querySelector('form[data-form="keys"]');if(f)f.onsubmit=submitWith(f,'Saving…',saveKeys);el.querySelectorAll('[data-action]').forEach(b=>b.onclick=pressAct(b))};if(keys)show();else loadKeys().then(show)}
 async function loadKeys(){try{keys=await api('settings')}catch(e){toast(e.message);keys={keys:[],google:false}}if(route==='following'){const el=$('.social-keys');if(el){el.outerHTML=keysPanel();bind()}}}
@@ -60,10 +60,12 @@ async function act(action,id,el){
   if(action==='clear-key'){keys=await api('settings',{keys:{[id]:''}});toast('Key removed');return render()}
 }
 // Screens are hash routes; Back goes Following -> Feed and never leaves the app (WizardApp.back.useHistory when hosted).
-function navigate(next){if(!ROUTES[next])next='feed';if(next===route)return;route=next;history.pushState({route},'',hashOf(next));window.scrollTo(0,0);render()}
+function navigate(next){if(!ROUTES[next])next='feed';if(next===route)return;route=next;history.pushState({route},'',location.pathname+hashOf(next));window.scrollTo(0,0);render()}
 // The feed's address is #social (#social/<network>), Following is #following.
 const hashOf=r=>r==='feed'?'#social':'#'+r;
-function fromHash(){const [r,n]=location.hash.slice(1).split('/');route=r==='following'||r==='network'?r:'feed';if(route==='feed'&&n)SocialUI.setNetwork(n)}
-addEventListener('popstate',e=>{SocialUI.closeOverlay();const before=route;const r=e.state?.route;if(r&&ROUTES[r])route=r;else fromHash();if(route!==before)render()});
-try{if(window.WizardApp?.version===1){WizardApp.ready({name:'wizard-social'});WizardApp.back.useHistory({isRoot:()=>route==='feed'})}}catch{}
-fromHash();history.replaceState({route},'',location.hash||hashOf(route));ConnectUI.load().finally(render);
+// One X post opened from its link: /?post=<link> (wizard-social#39), the address a link tap in Wizard opens.
+const postLink=()=>new URLSearchParams(location.search).get('post')||'';
+function fromHash(){if(postLink()){route='post';return}const [r,n]=location.hash.slice(1).split('/');route=r==='following'||r==='network'?r:'feed';if(route==='feed'&&n)SocialUI.setNetwork(n)}
+addEventListener('popstate',e=>{SocialUI.closeOverlay();const before=route;const r=e.state?.route;if(r&&ROUTES[r]&&!postLink())route=r;else fromHash();if(route!==before)render()});
+try{if(window.WizardApp?.version===1){WizardApp.ready({name:'wizard-social'});WizardApp.back.useHistory({isRoot:()=>route==='feed'||route==='post'})}}catch{}
+fromHash();history.replaceState({route},'',location.hash||(route==='post'?location.href:hashOf(route)));ConnectUI.load().finally(render);
