@@ -1,10 +1,10 @@
 ---
 wizard: 0.2
 id: wizard-social
-name: Wizard Social
+name: Social
 type: service
 category: app
-version: 0.4.10
+version: 0.4.11
 summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon and Wizard Social in one feed your agent ranks.
 personal_data: reads who you follow and their public posts
 tags: [communication]
@@ -37,7 +37,7 @@ switches:
   path: /api/switches
 ---
 
-# Wizard Social
+# Social
 
 Opens on the network switcher (All · YouTube · Instagram · TikTok · X · Reddit · Bluesky · Mastodon · Wizard Social)
 and one feed of the people you follow there, ranked by your agent against your own plain-language rules

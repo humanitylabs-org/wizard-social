@@ -29,7 +29,7 @@ import socialfeed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.10'
+VERSION = '0.4.11'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
@@ -205,10 +205,10 @@ def remember_view(shown):
 
 # ----- MCP: the owner's agent reads and sets the feed rules -----
 MCP_TOOLS = [
-    {'name': 'social_rules_get', 'description': "The owner's plain-language rules for their Wizard Social feed: one text for All and one per network "
+    {'name': 'social_rules_get', 'description': "The owner's plain-language rules for their Social feed: one text for All and one per network "
                                                 '(youtube, instagram, tiktok, x, reddit, bluesky, mastodon, wizard-social).',
      'inputSchema': {'type': 'object', 'properties': {}}},
-    {'name': 'social_rules_set', 'description': 'Set the Wizard Social feed rules for one network, or "all" for every network, when the owner asks '
+    {'name': 'social_rules_set', 'description': 'Set the Social feed rules for one network, or "all" for every network, when the owner asks '
                                                 '(for example "show me less crypto on X"). Replaces that network\'s rules text; send the whole new text. '
                                                 'Jev then re-ranks the feed against it and posts the rules leave out are listed under Filtered out.',
      'inputSchema': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': ['all', *socialfeed.ORDER]},
@@ -218,7 +218,7 @@ MCP_TOOLS = [
 
 
 CONNECT_TOOLS = [
-    {'name': 'social_connect_status', 'description': "Each network's state in Wizard Social (youtube, instagram, tiktok, x, reddit, bluesky, mastodon): "
+    {'name': 'social_connect_status', 'description': "Each network's state in Social (youtube, instagram, tiktok, x, reddit, bluesky, mastodon): "
                                                      'connected with how many accounts, or the owner\'s own handle the box already knows and where it came '
                                                      'from (their Messenger account or an earlier import), and the path an import takes. Call this first '
                                                      'when the owner asks to connect their socials.',
@@ -228,7 +228,7 @@ CONNECT_TOOLS = [
                                                        'Leave username out when social_connect_status found it. Instagram, TikTok and Reddit show '
                                                        'a following list only to the signed-in owner: the first call answers needs: signin with '
                                                        'handoff_url (the Browser app\'s signed-in browser); send it to the owner once, and after '
-                                                       'they tap Done call this again: Wizard Social reads that page once itself (read-only, never '
+                                                       'they tap Done call this again: Social reads that page once itself (read-only, never '
                                                        'like, follow or post). Without a Browser app, read the page yourself and pass the handles '
                                                        'or subreddit names as accounts. A second import adds no duplicates. An answer with needs: '
                                                        'allow/signin/username/key says what is missing.',
@@ -268,7 +268,7 @@ def mcp_call(name, args):
             raise ValueError('Send network and rules')
         out = socialfeed.rules_set(DATA, args['network'], args['rules'])
         socialfeed.rank_soon(DATA, sys.modules[__name__])
-        return dict(out, changed=args['network'], note='Saved. Wizard Social re-ranks the feed against the new rules now.')
+        return dict(out, changed=args['network'], note='Saved. Social re-ranks the feed against the new rules now.')
     raise KeyError(name)
 
 

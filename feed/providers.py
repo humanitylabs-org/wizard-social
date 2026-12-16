@@ -23,7 +23,7 @@ def load():
 
 
 def missing(kind):
-    return f'No {MISSING[kind]} yet: add it in Wizard Social\'s Following > Keys. The feed keeps working without it.'
+    return f'No {MISSING[kind]} yet: add it in Social\'s Following > Keys. The feed keeps working without it.'
 
 
 def http_json(method, url, headers=None, payload=None, timeout=90):

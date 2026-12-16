@@ -171,7 +171,7 @@ def posts(s, since):
     st = _state(s)
     owner = st.get('owner')
     if not owner:
-        raise NetworkError('Open Network in Wizard Social and link it once to read the people you follow there')
+        raise NetworkError('Open Network in Social and link it once to read the people you follow there')
     relay = Relay(api(s), secret(s))
     roster = relay.call('/api/members')
     names = {m['pubkey']: m.get('name', '') for m in roster.get('members', []) if isinstance(m, dict) and m.get('pubkey')}

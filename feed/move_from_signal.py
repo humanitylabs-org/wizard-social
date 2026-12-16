@@ -146,9 +146,9 @@ def move(src, to, env_file=None, delete_source=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--from', dest='src', required=True, help="Wizard Signal's data folder (holds social-feed.sqlite)")
-    ap.add_argument('--to', required=True, help="Wizard Social's data folder")
+    ap.add_argument('--to', required=True, help="Social's data folder")
     ap.add_argument('--signal-env', help="Signal's install settings (app.env) to take the provider keys from")
-    ap.add_argument('--delete-source', action='store_true', help="delete Signal's copy once every row is in Wizard Social")
+    ap.add_argument('--delete-source', action='store_true', help="delete Signal's copy once every row is in Social")
     a = ap.parse_args(argv)
     out = move(a.src, a.to, a.signal_env, a.delete_source)
     print(json.dumps(out, indent=1))

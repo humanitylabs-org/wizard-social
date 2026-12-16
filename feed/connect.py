@@ -130,7 +130,7 @@ def status(data_dir, known=None):
             note = (f'Tap for another way: {r["name"]}\'s download file.' if n in ('instagram', 'tiktok') else
                     'Tap for another way: paste your subreddits.')
         elif p == 'signin':
-            note = 'Sign in once in your Wizard\'s browser; Wizard Social reads who you follow there, read-only.'
+            note = 'Sign in once in your Wizard\'s browser; Social reads who you follow there, read-only.'
         elif n == 'youtube' and not google:
             note = 'Connect your Google account in the Google app first.'
         out.append({'id': n, 'name': r['name'], 'state': state, 'label': label, 'accounts': r['accounts'], 'posts': r['posts'],
@@ -291,7 +291,7 @@ def signin_link(data_dir, network, known=None, handle=None):
     login, page = SIGNIN[network][0], _page(network, handle)
     handoff = None
     try:
-        d = _browser('POST', HANDOFF_PATH, {'url': page, 'reason': f'Sign in to {sf.NETWORKS[network]} for Wizard Social'})
+        d = _browser('POST', HANDOFF_PATH, {'url': page, 'reason': f'Sign in to {sf.NETWORKS[network]} for Social'})
     except ValueError:
         d = None
     if d and isinstance(d.get('url'), str) and d['url'].startswith(('https://', 'http://', '/')):
@@ -310,7 +310,7 @@ def signin_link(data_dir, network, known=None, handle=None):
     return {'network': network, 'handoff_url': handoff, 'view_url': view_link(handoff), 'page': page, 'login': login,
             'handle': handle, 'read_only': True,
             'next': ('Send the owner handoff_url (their Wizard shows its signed-in browser), wait until they tap Done, then '
-                     'call social_import_following again with this network: Wizard Social reads the page once itself.'
+                     'call social_import_following again with this network: Social reads the page once itself.'
                      if handoff else
                      'This Wizard has no Browser sign-in handoff. Read the page with your own browser tools if they are '
                      'signed in, then call social_import_following with the accounts; otherwise the owner uploads their data '
@@ -379,7 +379,7 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
                 raise
             with sf.db(data_dir) as c:  # the next tap asks Wizard's Allow sheet first, while that tap is still fresh
                 sf.put(c, 'youtube_needs', need)
-            return {'network': network, 'needs': need, 'message': 'Allow Wizard Social to read your YouTube subscriptions once.'
+            return {'network': network, 'needs': need, 'message': 'Allow Social to read your YouTube subscriptions once.'
                     if need == 'allow' else 'Switch on YouTube for your account in the Google app, then come back here.'}
         with sf.db(data_dir) as c:
             sf.put(c, 'youtube_needs', '')

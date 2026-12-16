@@ -793,5 +793,24 @@ class SocialFeedTests(unittest.TestCase):
             self.assertNotIn('>w.<', f.read_text(), f)
 
 
+class DisplayNameTests(unittest.TestCase):
+    """The app is called Social wherever owners see its name (humanitylabs-org/wizard-os#1675); the invite-only network
+    keeps its own name, Wizard Social, and the app id stays wizard-social so installs update in place."""
+
+    def test_app_is_called_social(self):
+        root = Path(__file__).resolve().parent.parent
+        md = (root / 'wizard.md').read_text()
+        self.assertIn('\nid: wizard-social\n', md)
+        self.assertIn('\nname: Social\n', md)
+        cfg = json.loads((root / 'runtipi/config.json').read_text())
+        self.assertEqual((cfg['id'], cfg['name']), ('wizard-social', 'Social'))
+        self.assertEqual(json.loads((root / 'feed/static/manifest.webmanifest').read_text())['name'], 'Social')
+        self.assertIn('<title>Social</title>', (root / 'feed/static/index.html').read_text())
+        app = (root / 'feed/static/app.js').read_text()
+        self.assertIn('<h1>Social</h1>', app)
+        self.assertNotIn('<h1>Wizard Social</h1>', app)
+        self.assertIn("'wizard-social': 'Wizard Social'", (root / 'feed/socialfeed.py').read_text())  # the network tab
+
+
 if __name__ == '__main__':
     unittest.main()
