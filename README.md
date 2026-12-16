@@ -36,7 +36,7 @@ The invite-only Wizard Social network is one more network in the switcher, with 
 
 ## For developers: the Wizard app (`feed/`)
 
-On a Wizard, Wizard Social is an App Store app (`wizard.md`, `runtipi/`, `runtime.package: source`): the App Manager
+On a Wizard, the app is called Social: an App Store app (`wizard.md`, `runtipi/`, `runtime.package: source`): the App Manager
 mounts this repository read-only and runs `python feed/server.py` on the stock Python image (standard library only;
 `feed/httplite.py` stands in for `requests`). It opens on the network switcher (All · YouTube · Instagram · TikTok ·
 X · Reddit · Bluesky · Mastodon · Wizard Social) and the agent-ranked feed that used to be Wizard Signal's Social tab

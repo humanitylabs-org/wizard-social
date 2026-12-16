@@ -127,11 +127,11 @@ def put(c, key, value):
 def provider(network, portal=False):
     """(connected, what connects it)."""
     if network == 'x':
-        return bool(os.environ.get('SOCIALDATA_API_KEY')), 'Add a SocialData API key in Wizard Social’s settings (Following).'
+        return bool(os.environ.get('SOCIALDATA_API_KEY')), 'Add a SocialData API key in Social’s settings (Following).'
     if network in ('instagram', 'tiktok'):
-        return bool(os.environ.get('APIFY_TOKEN')), 'Add an Apify token in Wizard Social’s settings (Following).'
+        return bool(os.environ.get('APIFY_TOKEN')), 'Add an Apify token in Social’s settings (Following).'
     if network == 'wizard-social':
-        return bool(portal), 'Open Network in Wizard Social and link it once: your feed then reads the people you follow there.'
+        return bool(portal), 'Open Network in Social and link it once: your feed then reads the people you follow there.'
     return True, ''  # YouTube feeds, Reddit RSS, Bluesky and Mastodon are free public feeds
 
 
@@ -726,8 +726,8 @@ def google_subscriptions():
         return [(c['id'], c['id'], str(c.get('title') or '')[:200], {'url': f"https://www.youtube.com/channel/{c['id']}"})
                 for c in d.get('channels') or [] if isinstance(c, dict) and CHANNEL_ID.match(str(c.get('id') or ''))]
     if code == 'grant_required':
-        _google_post('/consumer/v1/request', {'operations': [GOOGLE_OP], 'reason': 'Follow the YouTube channels you subscribe to in Wizard Social'})
-        raise ValueError('Wizard Social asked the Google app to read your YouTube subscriptions. Open the Google app, allow it, then tap Import from Google again.')
+        _google_post('/consumer/v1/request', {'operations': [GOOGLE_OP], 'reason': 'Follow the YouTube channels you subscribe to in Social'})
+        raise ValueError('Social asked the Google app to read your YouTube subscriptions. Open the Google app, allow it, then tap Import from Google again.')
     if code == 'unknown_operation':
         raise ValueError('Update the Google app: this version cannot read YouTube subscriptions yet.')
     if code == 'google_permission_missing':
@@ -1157,7 +1157,7 @@ def feed(data_dir, network='all', portal=False, limit=200):
             'waiting': waiting, 'fetching': [n for n, v in nets.items() if v['fetching'] and network in ('all', n)],
             'rules': rules_for(rules, network) if network != 'all' else rules.get('all', ''),
             'jev': jev_connected(),
-            'rules_note': '' if jev_connected() or not any(rules.values()) else 'Your rules need Jev to rank posts: add the Jev (Typesafe) key in Wizard Social’s settings (Following). Until then posts show newest first.'}
+            'rules_note': '' if jev_connected() or not any(rules.values()) else 'Your rules need Jev to rank posts: add the Jev (Typesafe) key in Social’s settings (Following). Until then posts show newest first.'}
 
 
 def spread(items, cap):
