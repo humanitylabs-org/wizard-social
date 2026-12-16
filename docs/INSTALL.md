@@ -80,7 +80,7 @@ Check the HTTPS page and `/api/config`: it must name the expected shared network
 node scripts/check-latest.mjs --install-dir "$HOME/.local/share/wizard-social-install" --repository defleur-agents/wizard-social
 ```
 
-This downloads inert release assets and verifies them against the installed publisher pin. It prints the exact verified bundle path and whether a newer stable release exists. It never executes or applies downloaded code. To apply an approved update:
+This downloads inert release assets and verifies them against the installed publisher pin. It looks at the newest stable release that carries a signed portal bundle (the Wizard app's own releases, 0.4 and later, carry none and are skipped), and prints the exact verified bundle path and whether it is newer. It never executes or applies downloaded code. To apply an approved update:
 
 ```sh
 node scripts/update-apply.mjs --install-dir "$HOME/.local/share/wizard-social-install" --bundle /EXACT/VERIFIED/BUNDLE

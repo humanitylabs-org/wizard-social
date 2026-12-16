@@ -4,7 +4,7 @@ id: wizard-social
 name: Wizard Social
 type: service
 category: app
-version: 0.4.10
+version: 0.4.11
 summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon and Wizard Social in one feed your agent ranks.
 personal_data: reads who you follow and their public posts
 tags: [communication]
