@@ -122,10 +122,15 @@ X_SOCIALDATA_ONLY = {X_FX_PRIVATE: {'id_str': X_FX_PRIVATE, 'full_text': 'A fixt
 # embed (/tweet-result) then serves. @fixture_stranger is on the home timeline but not followed.
 X_BROWSER_POSTS = {}
 X_EPOCH_MS = 1288834974657
+X_BROWSER_AT = {}  # one time per post, so every page that shows it links the same post number
+
+
+def _x_post_at(handle, i):
+    return X_BROWSER_AT.setdefault((handle, i), _now(10 + _num(handle) % 50 + 45 * i))
 
 
 def _x_post_id(handle, i):
-    ms = int((_now(10 + _num(handle) % 50 + 45 * i)).timestamp() * 1000)
+    ms = int(_x_post_at(handle, i).timestamp() * 1000)
     return str(((ms - X_EPOCH_MS) << 22) + _num(handle) * 10 + i)
 
 
@@ -144,7 +149,7 @@ def x_browser_page(url):
             pid = _x_post_id(a, i)
             X_BROWSER_POSTS[pid] = {'__typename': 'Tweet', 'id_str': pid, 'lang': 'en', 'entities': {},
                                     'text': f'{a} wrote this on X, read in the signed-in browser (post {i + 1}).',
-                                    'created_at': _iso(10 + _num(a) % 50 + 45 * i).replace('Z', '.000Z'),
+                                    'created_at': _x_post_at(a, i).isoformat().replace('+00:00', '.000Z'),
                                     'user': {'screen_name': a, 'name': a.replace('_', ' ').title(),
                                              'profile_image_url_https': f'https://picsum.photos/seed/fxav{_num(a) % 7}/96/96'}}
             links += [{'href': f'https://x.com/{a}', 'text': '@' + a}, {'href': f'https://x.com/{a}/status/{pid}', 'text': f'{i + 1}h'},
