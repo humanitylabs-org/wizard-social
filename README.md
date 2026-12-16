@@ -1,20 +1,20 @@
-# Wizard Social
+# Social
 
 Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon, in one feed your agent ranks.
-Wizard Social is a WizardOS app: it opens on a network switcher (All · YouTube · Instagram · TikTok · X · Reddit ·
+Social is a WizardOS app: it opens on a network switcher (All · YouTube · Instagram · TikTok · X · Reddit ·
 Bluesky · Mastodon · Wizard Social) and one feed of the people you follow there, ranked by your agent against your own
 plain-language rules ("no posts about crypto", "news from Reddit first").
 
 <p>
-  <img src="docs/screenshots/feed-phone.png" alt="Wizard Social's feed on a phone: the network switcher and posts from Reddit and Bluesky" width="280">
-  <img src="docs/screenshots/feed-desktop.png" alt="Wizard Social's feed in a desktop window" width="520">
+  <img src="docs/screenshots/feed-phone.png" alt="Social's feed on a phone: the network switcher and posts from Reddit and Bluesky" width="280">
+  <img src="docs/screenshots/feed-desktop.png" alt="Social's feed in a desktop window" width="520">
 </p>
 
 <sub>Screenshots use the app's synthetic test accounts, never real ones.</sub>
 
 ## Install it from the WizardOS Store
 
-1. On your Wizard, open the **Store**, find **Wizard Social** and tap **Install**. Updates arrive through the Store
+1. On your Wizard, open the **Store**, find **Social** and tap **Install**. Updates arrive through the Store
    like any other app.
 2. Open it and connect your networks: each network has a tile that says its state in plain words, and one tap runs the
    best way your Wizard has (the Google app for YouTube subscriptions, your username for X, the public API for a
