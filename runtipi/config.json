@@ -31,7 +31,7 @@
       "env_variable": "SOCIALDATA_API_KEY",
       "required": false,
       "default": "",
-      "hint": "Fetches posts of the X accounts you follow (paid, socialdata.tools). Without it X shows Not connected. You can also add it later in Following."
+      "hint": "Fetches posts of the X accounts you follow (paid, socialdata.tools). Optional: without it, sign in to X on the Connect screen instead (free). You can also add it later in Following."
     },
     {
       "type": "password",
