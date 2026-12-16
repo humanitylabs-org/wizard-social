@@ -30,7 +30,7 @@ import xpost  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.13'
+VERSION = '0.4.14'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
