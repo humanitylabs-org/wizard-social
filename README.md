@@ -27,7 +27,7 @@ address), so it also works in a sandboxed app window. Signed in, the client link
 
 ## Install with your agent
 
-Read [the agent installation instructions](docs/INSTALL.md). Repository access is currently private. Releases contain a signed, versioned bundle and installation/update tools; use a tagged release, not an unattended pull of a moving branch.
+Read [the agent installation instructions](docs/INSTALL.md). Releases contain a signed, versioned bundle and installation/update tools; use a tagged release, not an unattended pull of a moving branch.
 
 The initial network is `https://relay.wizard001.com` (`wss://relay.wizard001.com/relay`). An invitation admits one identity, not a host. Install your personal portal first, then open its invitation fragment there. The signed join/registration flow enrolls your HTTPS portal origin without requesting Cloudflare administrator credentials.
 
@@ -76,3 +76,7 @@ Native signing, arbitrary remote signing, and multi-relay/E2EE are deliberately 
 ## Channels (Wizard Signal)
 
 A member can link their Wizard Signal agent (an owner-attested agent key, kind 10090) so it publishes the channels they share and pools what it finds into friends' channels; members subscribe from People → Channels. It stays out of sight until a member links an agent, and Signal offers that only behind its off-by-default `channels` switch. Protocol and relay rules: [docs/CHANNELS.md](docs/CHANNELS.md). Local try-out: `node test/qa-channels-network.mjs` (synthetic members only).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
