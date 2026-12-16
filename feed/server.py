@@ -26,10 +26,11 @@ import connect  # noqa: E402
 import portal_host  # noqa: E402
 import social_network as network  # noqa: E402
 import socialfeed  # noqa: E402
+import xpost  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.12'
+VERSION = '0.4.13'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
@@ -244,8 +245,32 @@ CONNECT_TOOLS = [
 ]
 
 
+POST_TOOLS = [
+    {'name': 'social_post_get', 'description': 'One X post from its link (x.com or twitter.com /<user>/status/<id>), read the way Social shows it'
+                                               ': text, author, photos and video, the quoted post and counts. Free (X\'s public embed). '
+                                               'found: false with a plain message when the post is deleted or private. replies: true also '
+                                               'returns one page of its top-level replies from SocialData (paid per reply, needs the owner\'s '
+                                               'key): ask for them only when the owner wants the replies; next_cursor pages on.',
+     'inputSchema': {'type': 'object', 'properties': {'url': {'type': 'string', 'maxLength': 400},
+                                                      'replies': {'type': 'boolean'},
+                                                      'cursor': {'type': 'string', 'maxLength': 400}},
+                     'required': ['url']}},
+]
+
+
 def tools():
-    return MCP_TOOLS + CONNECT_TOOLS
+    return MCP_TOOLS + CONNECT_TOOLS + POST_TOOLS
+
+
+def post_get(url, with_replies=False, cursor=None):
+    """One X post opened from its link (wizard-social#39), and on request one page of its replies."""
+    if not isinstance(url, str):
+        raise ValueError('Send url')
+    out = xpost.get(DATA, url, receipt=receipt)
+    if with_replies and out['found']:
+        page = xpost.replies(DATA, url, cursor, receipt=receipt)
+        out['replies'] = dict(out['replies'], items=page['replies'], next_cursor=page['next_cursor'])
+    return out
 
 
 def connect_import(net, username=None, accounts=None):
@@ -261,6 +286,8 @@ def mcp_call(name, args):
         if name == 'social_signin_link':
             return connect.signin_link(DATA, args['network'])
         return connect_import(args['network'], args.get('username'), args.get('accounts'))
+    if name == 'social_post_get':
+        return post_get(args.get('url'), args.get('replies') is True, args.get('cursor') or None)
     if name == 'social_rules_get':
         return socialfeed.rules_get(DATA)
     if name == 'social_rules_set':
@@ -351,6 +378,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, keys_status())
         if path == '/api/connect':
             return self.send(200, dict(connect.status(DATA), shell=shell_origin()))
+        if path in ('/api/post', '/api/post/replies'):  # one X post opened from its link (wizard-social#39)
+            query = parse_qs(q)
+            url, cursor = (query.get('url') or [''])[0], (query.get('cursor') or [''])[0] or None
+            try:
+                if path == '/api/post':
+                    return self.send(200, post_get(url))
+                return self.send(200, xpost.replies(DATA, url, cursor, receipt=receipt))
+            except ValueError as e:
+                return self.send(400, {'error': str(e)[:180]})
         if path == '/api/network':  # ?check=1: ask the relay now (the Network screen, after signing in there)
             me = sys.modules[__name__]
             if parse_qs(q).get('check') != ['1']:

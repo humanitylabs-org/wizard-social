@@ -67,7 +67,7 @@ class SocialFeedTests(unittest.TestCase):
         self.assertEqual(sw, [])  # the Connect screen (wizard-social#11) is on for everyone, like the feed
         names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
         self.assertEqual(names, ['social_rules_get', 'social_rules_set', 'social_connect_status', 'social_import_following',
-                                 'social_signin_link'])
+                                 'social_signin_link', 'social_post_get'])
 
     def mcp_tool(self, name, args=None):
         out = s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args or {}}})['result']
@@ -81,7 +81,7 @@ class SocialFeedTests(unittest.TestCase):
         qa_fake_social.GOOGLE.update(allowed=False, requests=[])
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}), patch.object(s, 'imported', side_effect=lambda out: out) as soon:
             names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
-            self.assertEqual(names[2:], ['social_connect_status', 'social_import_following', 'social_signin_link'])
+            self.assertEqual(names[2:5], ['social_connect_status', 'social_import_following', 'social_signin_link'])
             st = {n['id']: n for n in self.mcp_tool('social_connect_status')['networks']}
             self.assertEqual(list(st), list(connect.NETWORKS))
             self.assertEqual((st['x']['state'], st['x']['label'], st['x']['handle_from']), ('found', 'Found you as @fixture_me. Tap to import', 'messenger'))
@@ -237,6 +237,87 @@ class SocialFeedTests(unittest.TestCase):
             self.assertIsNone(s.shell_origin())  # no https shell: the screen keeps ../wizard-google/
         with patch.dict(os.environ, {'WIZARD_TRUSTED_ORIGINS': ''}):
             self.assertIsNone(s.shell_origin())
+
+    def test_x_post_opens_from_its_link_free_with_paid_replies_only_on_request(self):
+        """wizard-social#39: an X link opens that one post from X's free embed (no key), cached; replies come from
+        SocialData only when asked for (paged); a post the embed lacks falls back to SocialData, else a plain message."""
+        import xpost
+        f = f'http://127.0.0.1:{self.fake.server_port}'
+        fx, gone = qa_fake_social.X_FX_POST, '1999999999999999999'
+        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = f'http://127.0.0.1:{srv.server_port}/wizard-social'
+        qa_fake_social.CALLS.clear()
+        try:
+            with patch.object(xpost, 'EMBED', f), patch.dict(os.environ, {'SOCIALDATA_API_KEY': ''}):
+                for link in ('https://x.com/jack/status/20', 'https://twitter.com/jack/status/20?s=20', 'https://mobile.twitter.com/jack/status/20/photo/1'):
+                    out = requests.get(u + '/api/post', params={'url': link}).json()
+                    self.assertTrue(out['found'], link)
+                    self.assertEqual((out['post']['text'], out['post']['author'], out['url']), ('just setting up my twttr', 'jack', 'https://x.com/jack/status/20'))
+                    self.assertEqual(out['replies'], {'count': 19255, 'available': False, 'note': out['replies']['note']})
+                free = out
+                self.assertEqual(qa_fake_social.CALLS, ['/tweet-result?id=20'])  # cached: one read for three taps
+                self.assertTrue((s.DATA / 'xposts' / '20.json').exists())
+                r = requests.get(u + '/api/post/replies', params={'url': 'https://x.com/jack/status/20'})
+                self.assertEqual(r.status_code, 400)
+                self.assertIn('SocialData', r.json()['error'])
+                out = requests.get(u + '/api/post', params={'url': f'https://x.com/fixture_poster/status/{fx}'}).json()['post']
+                self.assertEqual(out['text'], 'Fixture post with a photo, quoting a friend.')
+                self.assertEqual([m['type'] for m in out['media']], ['image'])
+                self.assertEqual((out['quoted']['author'], out['quoted']['text']), ('fixture_friend', 'The quoted fixture post.'))
+                missing = requests.get(u + '/api/post', params={'url': f'https://x.com/someone/status/{gone}'}).json()
+                self.assertEqual((missing['found'], missing['url']), (False, f'https://x.com/someone/status/{gone}'))
+                self.assertIn('deleted', missing['message'])
+                self.assertEqual(requests.get(u + '/api/post', params={'url': 'https://example.com/a'}).status_code, 400)
+                self.assertFalse(any(c.startswith('/twitter/') for c in qa_fake_social.CALLS))  # nothing paid without a key
+            with patch.object(xpost, 'EMBED', f):
+                self.assertTrue(requests.get(u + '/api/post', params={'url': f'https://x.com/a/status/{fx}'}).json()['replies']['available'])
+                self.assertFalse(any(c.startswith('/twitter/') for c in qa_fake_social.CALLS))  # opening stays free
+                page = requests.get(u + '/api/post/replies', params={'url': f'https://x.com/a/status/{fx}'}).json()
+                self.assertEqual(([x['author'] for x in page['replies']], page['next_cursor']), (['fixture_replier1', 'fixture_replier2'], '1'))
+                page = requests.get(u + '/api/post/replies', params={'url': f'https://x.com/a/status/{fx}', 'cursor': '1'}).json()
+                self.assertEqual(([x['author'] for x in page['replies']], page['next_cursor']), (['fixture_replier3'], None))
+                private = self.mcp_tool('social_post_get', {'url': f'https://x.com/fixture_private/status/{qa_fake_social.X_FX_PRIVATE}'})
+                self.assertEqual((private['found'], private['source'], private['post']['text']), (True, 'socialdata', 'A fixture post only SocialData can read.'))
+                agent = self.mcp_tool('social_post_get', {'url': f'https://x.com/a/status/{fx}', 'replies': True})
+                self.assertEqual((agent['post']['id'], len(agent['replies']['items']), agent['replies']['next_cursor']), (f'x:{fx}', 2, '1'))
+                self.assertFalse(self.mcp_tool('social_post_get', {'url': gone})['found'])
+                link = f'https://x.com/fixture_poster/status/{fx}'
+                keyed = requests.get(u + '/api/post', params={'url': link}).json()
+                p1 = requests.get(u + '/api/post/replies', params={'url': link}).json()
+                p2 = requests.get(u + '/api/post/replies', params={'url': link, 'cursor': '1'}).json()
+            from urllib.parse import quote
+            enc = 'post/replies?url=' + quote(link, safe='')
+            cases = {'free': {'url': 'https://x.com/jack/status/20', 'answers': {'post': free}},
+                     'keyed': {'url': link, 'answers': {'post': keyed, enc: p1, enc + '&cursor=1': p2}, 'taps': ['replies', 'replies-more']},
+                     'gone': {'url': f'https://x.com/someone/status/{gone}', 'answers': {'post': missing}},
+                     'not_x': {'url': 'https://example.com/a', 'answers': {'post': {'error': 'Send a link to one X post, like https://x.com/jack/status/20'}}}}
+            run = subprocess.run(['node', str(Path(__file__).with_name('test_post_view.mjs'))], input=json.dumps(cases),
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            view = json.loads(run.stdout)
+            first = view['free']['steps'][0]
+            for want in ('just setting up my twttr', '@jack', 'Open in X', 'See replies on X'):
+                self.assertIn(want, first['text'])
+            self.assertIn('href="https://x.com/jack/status/20"', first['html'])
+            self.assertNotIn('Show replies', first['text'])
+            self.assertEqual(view['free']['asked'], ['post?url=https%3A%2F%2Fx.com%2Fjack%2Fstatus%2F20'])  # opening asks for no replies
+            k0, k1, k2 = view['keyed']['steps']
+            self.assertIn('Show replies (3)', k0['text'])
+            self.assertNotIn('Fixture reply', k0['text'])
+            self.assertIn('Fixture reply 2.', k1['text'])
+            self.assertIn('More replies', k1['text'])
+            self.assertIn('Fixture reply 3.', k2['text'])
+            self.assertNotIn('More replies', k2['text'])
+            self.assertIn('Post not available', view['gone']['steps'][0]['text'])
+            self.assertIn(f'href="https://x.com/someone/status/{gone}"', view['gone']['steps'][0]['html'])
+            self.assertIn('Send a link to one X post', view['not_x']['steps'][0]['text'])
+            self.assertNotIn('Open in X', view['not_x']['steps'][0]['text'])
+            html = requests.get(u + '/?post=https://x.com/jack/status/20')
+            self.assertEqual(html.status_code, 200)
+            self.assertIn('app.js', html.text)
+        finally:
+            srv.shutdown()
 
     def test_signin_viewer_is_served_under_social_own_address(self):
         """wizard-social#17: an owner gateway that allowlists /browser/ answered the Browser app's own link with

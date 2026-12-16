@@ -26,7 +26,7 @@ window.SocialUI=(()=>{
   // quiet: a refresh while a fetch runs; it repaints only when something changed, and stays silent on errors.
   async function load(quiet){const id=++epoch;let same=false;try{const d=await api(feedPath());if(id!==epoch)return;same=quiet&&data&&sig(d)===sig(data);on=!!d.on;data=d;network=d.network;loadedAt=Date.now();if(d.switcher?.length&&!d.switcher.includes(network)){network=d.switcher.includes('all')?'all':d.switcher[0];return load()}}catch(e){if(id===epoch&&!quiet)toast(e.message)}finally{if(id===epoch){if(!same)paint();settle();poll()}}}
   function open(el){host=el;paint();if(!fresh())load()}
-  function close(){host=null;clearTimeout(pollT);pollT=null;closeOverlay(true)}
+  function close(){host=null;postHost=null;clearTimeout(pollT);pollT=null;closeOverlay(true)}
   // ----- the tab -----
   function switcher(){const list=data?.switcher||[];if(!list.length)return '';return `<div class="social-switcher" role="tablist" aria-label="Network">${list.map(n=>`<button role="tab" class="social-chip${n===network?' active':''}" aria-selected="${n===network}" data-social="net" data-id="${n}">${esc(NAMES[n]||n)}</button>`).join('')}</div>`}
   // ----- one post card (wizard-social#18), the frame Wizard Signal's feed uses -----
@@ -43,7 +43,7 @@ window.SocialUI=(()=>{
     'wizard-social':'<path fill="currentColor" d="M12 2.5l2.3 6.6 6.7 2.4-6.7 2.4L12 20.5l-2.3-6.6L3 11.5l6.7-2.4z"/>'};
   const glyph=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[n]||GLYPHS['wizard-social']}</svg>`;
   const netName=x=>x.network_name||NAMES[x.network]||x.network;
-  const handleOf=x=>{const h=String(x.author||'');if(!h||h===x.author_name)return '';return x.network==='reddit'||/^[ru]\//.test(h)?h:'@'+h.replace(/^@/,'')};
+  const handleOf=x=>{const h=String(x.author||'');if(!h||(h===x.author_name&&x.network!=='x'))return '';return x.network==='reddit'||/^[ru]\//.test(h)?h:'@'+h.replace(/^@/,'')};
   function avatar(p,size){const name=String(p.author_name||p.author||'?').replace(/^[@/]+|^[ru]\//,'').trim()||'?',initials=name.split(/[\s_.-]+/).filter(Boolean).map(w=>w[0]).slice(0,2).join('').toUpperCase()||'?',img=safe(p.avatar);
     return `<span class="social-avatar${size?' '+size:''}" data-tone="${name.length%5}" data-initials="${esc(initials)}">${img?`<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:esc(initials)}</span>`}
   // The network's mark sits on the avatar's corner, opaque, one glyph family; screen readers hear "on X".
@@ -99,7 +99,7 @@ window.SocialUI=(()=>{
   function settle(){const b=document.querySelector('.social-tabs [data-action="fetch"]');if(b&&b.getAttribute('aria-busy')==='true'&&data&&!data.fetching?.length&&loadedAt>busySince)busyState(b,false)}
   function paint(){settle();
     if(!host||!host.isConnected)return;host.innerHTML=`<div class="social-tab">${body()}</div>`;bindIn(host);const c=host.querySelector('.social-connect-host');if(c)ConnectUI.paint(c,{feed:()=>{loadedAt=0;load()},keys:window.ConnectKeys})}
-  const WAIT={google:'Importing…'}; // buttons that wait on the box (working(), app.js); Check now keeps busyState until the fetch settles
+  const WAIT={google:'Importing…',replies:'Loading replies…','replies-more':'Loading…'}; // buttons that wait on the box (working(), app.js); Check now keeps busyState until the fetch settles
   function bindIn(root){root.querySelectorAll('[data-social]').forEach(el=>{el.onclick=e=>{const a=e.target.closest('a,video');if(a&&a!==el&&el.contains(a))return;e.preventDefault();e.stopPropagation();working(WAIT[el.dataset.social]!==undefined&&el,WAIT[el.dataset.social],()=>click(el.dataset.social,el.dataset.id,el)).catch(err=>toast(err.message))};
       if(el.getAttribute('role')==='button')el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();el.click()}}});
     // A broken profile photo falls back to the initials on their tone; any other broken image just hides.
@@ -108,7 +108,23 @@ window.SocialUI=(()=>{
     root.querySelectorAll('input[type=file][data-network]').forEach(inp=>inp.onchange=()=>working(inp.closest('label'),'',()=>upload(inp)).catch(err=>toast(err.message)));
     root.querySelectorAll('select[data-interval]').forEach(sel=>sel.onchange=()=>api('social-feed/interval',{network:sel.dataset.interval,interval_seconds:Number(sel.value)}).then(()=>toast('Saved')).catch(e=>toast(e.message)));
     root.querySelectorAll('input[type=checkbox][data-account]').forEach(cb=>cb.onchange=()=>api('social-feed/account',{network:cb.dataset.network,account:cb.dataset.account,enabled:cb.checked}).then(()=>toast(cb.checked?'Turned on':'Turned off')).catch(e=>{cb.checked=!cb.checked;toast(e.message)}))}
-  const find=id=>(data?.items||[]).find(x=>x.id===id)||(data?.filtered||[]).find(x=>x.id===id);
+  const find=id=>(data?.items||[]).find(x=>x.id===id)||(data?.filtered||[]).find(x=>x.id===id)||[single?.post,...(single?.items||[])].find(x=>x?.id===id);
+  // ----- one X post opened from its link, /?post=<link> (wizard-social#39) -----
+  // Read free from X's public embed (the box asks, cached there). Replies cost SocialData money, so they load only on
+  // the owner's Show replies tap; without a key the page links to them on X. Open in X is always there.
+  let single=null,postHost=null;
+  const xLink=u=>{const s=safe(u);return /^https:\/\/(www\.|mobile\.)?(x|twitter)\.com\//i.test(s)?s:''};
+  async function post(el,url){close();postHost=el;single={url,loading:true};paintPost();
+    try{single=Object.assign(await api('post?url='+encodeURIComponent(url),undefined,{timeout:30000}),{items:[]})}catch(e){single={found:false,url:xLink(url),message:e.message,items:[]}}
+    if(postHost===el)paintPost()}
+  function paintPost(){const el=postHost,s=single;if(!el||!el.isConnected||!s)return;
+    const out=s.url?`<a class="wz-button" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open in X${icon('arrow')}</a>`:'';
+    const n=s.replies?.count,more=s.found&&!s.items.length&&!s.done?(s.replies?.available?`<button class="wz-button quiet" data-social="replies">Show replies${n?` (${esc(Number(n).toLocaleString())})`:''}</button>`:`<a class="wz-button quiet" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">See replies on X${icon('arrow')}</a>`):'';
+    el.innerHTML=s.loading?`<section class="wz-empty" aria-busy="true"><p><span class="social-spinner" aria-hidden="true"></span> Opening the post…</p></section>`
+      :`<div class="social-post-view">${s.found?card(s.post):`<section class="wz-empty social-post-gone" role="status"><strong>Post not available</strong><p>${esc(s.message||'')}</p></section>`}<div class="wz-actions">${out}${more}</div>${s.items.length?`<section class="social-replies" aria-labelledby="replies-h"><h2 class="wz-sec-h" id="replies-h">Replies</h2>${s.items.map(x=>card(x)).join('')}${s.cursor?'<button class="wz-button quiet" data-social="replies-more">More replies</button>':''}</section>`:s.done?'<p class="social-note">No replies to show yet.</p>':''}</div>`;
+    bindIn(el)}
+  async function replies(more){const s=single;const r=await api('post/replies?url='+encodeURIComponent(s.url)+(more&&s.cursor?'&cursor='+encodeURIComponent(s.cursor):''),undefined,{timeout:40000});
+    if(single!==s)return;s.items=more?s.items.concat(r.replies||[]):(r.replies||[]);s.cursor=r.next_cursor||null;s.done=true;paintPost()}
   async function click(what,id,el){
     if(what==='net'){network=id;remember(id);api('social-feed/view',{network:id}).catch(()=>{});showFiltered=false;history.replaceState(history.state,'','#social/'+id);paint();return load()}
     if(what==='sources')return act('nav','following');
@@ -123,6 +139,7 @@ window.SocialUI=(()=>{
     if(what==='play'){const x=find(id);if(!x)return;el.closest('.social-video').innerHTML=`<iframe class="social-player" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(x.embed_id)}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen title="${esc(x.title||'YouTube')}"></iframe>`;return}
     if(what==='reel')return reel(id);
     if(what==='close')return closeOverlay();
+    if(what==='replies'||what==='replies-more')return replies(what==='replies-more');
   }
   // ----- full-size photo and vertical reel (an overlay with its own Back step) -----
   // Back closes the viewer first: through the shell's WizardApp.back when hosted, else Escape and the × button.
@@ -168,5 +185,5 @@ window.SocialUI=(()=>{
       ${acc.length?`<ul class="social-accounts">${acc.map(a=>`<li><label><input type="checkbox" data-network="${n.id}" data-account="${esc(a.account)}"${a.enabled?' checked':''}> <span>${esc(n.id==='youtube'&&a.name?a.name:a.handle)}</span></label>${safe(a.url)?`<a href="${esc(safe(a.url))}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(a.handle)}">${icon('arrow')}</a>`:''}</li>`).join('')}</ul>`:''}</div>`:''}</div>`}
   function paintSources(){const el=sourcesHost;if(!el||!el.isConnected||!data)return;el.innerHTML=`<div class="social-intro"><h2 class="wz-sec-h">Following</h2><p>Who you follow on other networks. Your Wizard fetches their public posts for your feed and never signs in to your accounts.</p></div><div class="social-sources">${(data.networks||[]).map(row).join('')}</div><div class="social-source-foot"><button class="wz-button quiet" data-social="rules">Feed rules</button><button class="wz-button quiet" data-social="fetch">Check all now</button></div>`;bindIn(el);
     el.querySelectorAll('[data-social-toggle]').forEach(b=>b.onclick=()=>{const n=b.dataset.socialToggle;manage[n]=!manage[n];refreshSources().catch(()=>{})})}
-  return {render:{card,threads},busy(el,on){busySince=Date.now();busyState(el,on)},reload(){loadedAt=0;return load(true)},status,open,close,sources,get on(){return on},setNetwork(v){if(NAMES[v]){network=v;remember(v)}},closeOverlay}
+  return {render:{card,threads},post,busy(el,on){busySince=Date.now();busyState(el,on)},reload(){loadedAt=0;return load(true)},status,open,close,sources,get on(){return on},setNetwork(v){if(NAMES[v]){network=v;remember(v)}},closeOverlay}
 })();

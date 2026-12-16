@@ -199,3 +199,10 @@ body.social-viewer-open { overflow: hidden; }
 [aria-busy="true"]:is(button, label) { cursor: progress; }
 button[aria-busy="true"]:disabled { opacity: .85; }
 .social-note[role="status"] { display: flex; align-items: center; }
+/* One X post opened from its link (wizard-social#39): the feed's card, its actions, then the replies */
+.social-post-view { max-width: 720px; margin-inline: auto; }
+.social-post-view > .social-card { border-bottom: 0; }
+.social-post-view .wz-actions .wz-button svg { width: 1em; height: 1em; margin-inline-start: .35em; }
+.social-replies { border-top: 1px solid var(--line); }
+.social-replies > .wz-button { margin: var(--wz-space-3) 0; }
+.social-post-view > .social-card > .social-row > .social-body > .social-foot { display: none; }

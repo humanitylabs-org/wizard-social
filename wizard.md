@@ -4,7 +4,7 @@ id: wizard-social
 name: Social
 type: service
 category: app
-version: 0.4.12
+version: 0.4.13
 summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon and Wizard Social in one feed your agent ranks.
 personal_data: reads who you follow and their public posts
 tags: [communication]
@@ -59,6 +59,11 @@ best path the box has (Google app for YouTube, SocialData by username for X, the
 the owner's own sign-in plus the agent reading the following page once for Instagram, TikTok and Reddit). Uploads,
 pasted handles, intervals and keys move under "More ways and settings". The agent gets `social_connect_status`,
 `social_import_following` and `social_signin_link`.
+
+One X post from its link (humanitylabs-org/wizard-social#39, on for everyone): `/?post=<x.com or twitter.com
+/<user>/status/<id> link>` opens that one post (text, author, photos and video, the quoted post) read free from X's
+public embed and cached in `xposts/`, with Open in X; Show replies loads its replies from SocialData only on that tap
+(else See replies on X); a deleted or private post shows a plain message. The agent gets `social_post_get {url}`.
 
 Keys: the optional install fields, or Following > Keys (saved in the app's data folder, never shown again).
 Everything lives in the app's own data folder (`/data`: `social-feed.sqlite`, `keys.json`, `receipts/`,
