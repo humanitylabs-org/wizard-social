@@ -1,8 +1,40 @@
-# Wizard Social 0.3.0
+# Wizard Social
 
-Personal, agent-hosted Nostr portals sharing an invitation-only network. Each person hosts their own portal; the shared relay distributes signed events. Following and chronological display happen on each client. No recommendation injection.
+Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon, in one feed your agent ranks.
+Wizard Social is a WizardOS app: it opens on a network switcher (All · YouTube · Instagram · TikTok · X · Reddit ·
+Bluesky · Mastodon · Wizard Social) and one feed of the people you follow there, ranked by your agent against your own
+plain-language rules ("no posts about crypto", "news from Reddit first").
 
-## Wizard app: the feed (wizard-social#7)
+<p>
+  <img src="docs/screenshots/feed-phone.png" alt="Wizard Social's feed on a phone: the network switcher and posts from Reddit and Bluesky" width="280">
+  <img src="docs/screenshots/feed-desktop.png" alt="Wizard Social's feed in a desktop window" width="520">
+</p>
+
+<sub>Screenshots use the app's synthetic test accounts, never real ones.</sub>
+
+## Install it from the WizardOS Store
+
+1. On your Wizard, open the **Store**, find **Wizard Social** and tap **Install**. Updates arrive through the Store
+   like any other app.
+2. Open it and connect your networks: each network has a tile that says its state in plain words, and one tap runs the
+   best way your Wizard has (the Google app for YouTube subscriptions, your username for X, the public API for a
+   Bluesky or Mastodon handle, your own sign-in for Instagram, TikTok and Reddit while your agent reads the following
+   page once). Data-download files, pasted handles and subreddit names are under "More ways and settings".
+3. Ask your agent to set your rules, or tap **Set rules** in the feed.
+
+What it does with your data:
+
+- Your Wizard fetches the public posts of the accounts you follow itself, every 2 hours. It is read-only: it never
+  posts, likes or signs in to those networks on its own.
+- Free public feeds cover YouTube, Reddit, Bluesky and Mastodon. X (SocialData) and Instagram/TikTok (Apify, capped at
+  $0.50 a run) use your own optional keys; with none, the free networks still work. Every run keeps a receipt and its
+  cost.
+- Everything stays in the app's own data folder on your Wizard.
+
+The invite-only Wizard Social network is one more network in the switcher, with its own screens inside the app
+(Network: your people, invites, your posts and your identity). It is described below as the network layer.
+
+## For developers: the Wizard app (`feed/`)
 
 On a Wizard, Wizard Social is an App Store app (`wizard.md`, `runtipi/`, `runtime.package: source`): the App Manager
 mounts this repository read-only and runs `python feed/server.py` on the stock Python image (standard library only;
@@ -25,9 +57,16 @@ address), so it also works in a sandboxed app window. Signed in, the client link
   `http://127.0.0.1:<port>/wizard-social/`. `python3 feed/qa_fake_social.py --write <dir>` writes sample downloads.
 - Moving an old Signal Social tab over: `feed/move_from_signal.py` (skill/SKILL.md).
 
-## Install with your agent
+# The Wizard Social network layer
 
-Read [the agent installation instructions](docs/INSTALL.md). Releases contain a signed, versioned bundle and installation/update tools; use a tagged release, not an unattended pull of a moving branch.
+Below the feed sits the Wizard Social network: personal, agent-hosted Nostr portals sharing an invitation-only
+network. Each person hosts their own portal; the shared relay distributes signed events. Following and chronological
+display happen on each client. No recommendation injection. On a Wizard you reach it from the app's Network screen;
+the sections below are for running a personal portal on your own host.
+
+## Install a personal portal with your agent
+
+Read [the agent installation instructions](docs/INSTALL.md). Signed portal releases (v0.2.x, the GitHub Releases that carry `manifest.sig`) contain a versioned bundle and installation/update tools; use a tagged release, not an unattended pull of a moving branch.
 
 The initial network is `https://relay.wizard001.com` (`wss://relay.wizard001.com/relay`). An invitation admits one identity, not a host. Install your personal portal first, then open its invitation fragment there. The signed join/registration flow enrolls your HTTPS portal origin without requesting Cloudflare administrator credentials.
 
@@ -77,6 +116,6 @@ Native signing, arbitrary remote signing, and multi-relay/E2EE are deliberately 
 
 A member can link their Wizard Signal agent (an owner-attested agent key, kind 10090) so it publishes the channels they share and pools what it finds into friends' channels; members subscribe from People → Channels. It stays out of sight until a member links an agent, and Signal offers that only behind its off-by-default `channels` switch. Protocol and relay rules: [docs/CHANNELS.md](docs/CHANNELS.md). Local try-out: `node test/qa-channels-network.mjs` (synthetic members only).
 
-## License
+# License
 
 MIT, see [LICENSE](LICENSE).

@@ -1,0 +1,27 @@
+# Every v<version> tag becomes a GitHub Release, so "Latest" on GitHub matches the version the Store lists
+# (wizard-social#37). Signed portal bundles (v0.2.x) were published by hand and keep their assets.
+name: GitHub Release for each version tag
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag matches wizard.md's version
+        run: |
+          want="v$(sed -n 's/^version: *//p' wizard.md | head -n1)"
+          test "$want" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but wizard.md says $want"; exit 1; }
+      - name: Publish the Release (skip if it already exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then echo "Release $GITHUB_REF_NAME exists"; exit 0; fi
+          prev="$(git describe --tags --abbrev=0 --match 'v*.*.*' "$GITHUB_REF_NAME^" 2>/dev/null || true)"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --generate-notes \
+            --title "Wizard Social ${GITHUB_REF_NAME#v}" ${prev:+--notes-start-tag "$prev"}
