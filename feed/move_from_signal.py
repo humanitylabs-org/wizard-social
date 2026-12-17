@@ -8,9 +8,7 @@ On a Wizard the folders are Runtipi's app-data folders (`.../app-data/<store>/wi
 `.../app-data/<store>/wizard-social/data`, Signal's install settings in `.../wizard-signal/app.env`). The owner's agent
 runs it once, with Wizard Social stopped or running (SQLite handles both). It copies the followed accounts, the feed
 rules, check intervals and watermarks, fetched posts, Jev scores and fetch receipts' summary rows, the provider keys
-from Signal's install settings (SocialData, Apify, YouTube Data API, Jev) that Wizard Social does not have yet, and
-Signal's Wizard Social link (its agent key, already linked in the owner's portal, and the portal address; Signal keeps
-its copy for Channels), so the Wizard Social network needs no new link.
+from Signal's install settings (SocialData, Apify, YouTube Data API, Jev) that Wizard Social does not have yet.
 Running it again adds nothing. `--delete-source` then deletes Signal's copy (social-feed.sqlite), only after every row
 is confirmed in Wizard Social.
 """
@@ -65,46 +63,14 @@ def move_keys(env_file, to):
     return sorted(added)
 
 
-def move_network_link(src, to):
-    """Signal's Wizard Social link (its agent key, which the owner already linked in their portal, and the portal
-    address) so the Wizard Social network needs no new link here. Kept when this app is already linked itself."""
-    import social_network as network
-    try:
-        mine = json.loads((to / network.STATE_FILE).read_text())
-    except (OSError, ValueError):
-        mine = {}
-    if mine.get('owner'):
-        return False
-    key = src / network.KEY_FILE
-    try:
-        with sqlite3.connect(src / 'signal.sqlite', timeout=20) as c:
-            row = c.execute("SELECT value FROM preferences WHERE key='social'").fetchone()
-        linked = json.loads(row[0]) if row else {}
-        secret = key.read_text().strip()
-        import nostr
-        nostr.public_key(secret)
-    except (OSError, ValueError, sqlite3.Error):
-        return False
-    if not (isinstance(linked, dict) and linked.get('owner') and linked.get('network')):
-        return False
-    fd = os.open(str(to / network.KEY_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'w') as f:
-        f.write(secret)
-    (to / network.STATE_FILE).write_text(json.dumps({'portal': linked.get('portal', ''), 'network': linked['network'],
-                                                     'owner': linked['owner'], 'owner_name': linked.get('owner_name', ''), 'checked': 0}))
-    return True
-
-
 def move(src, to, env_file=None, delete_source=False):
     src, to = Path(src), Path(to)
     db = src / 'social-feed.sqlite'
     to.mkdir(parents=True, exist_ok=True)
     socialfeed.init(to)
     keys = move_keys(env_file, to)
-    link = move_network_link(src, to)
     if not db.exists():
-        return {'moved': False, 'reason': 'No Social tab data in that Signal folder (already moved, or never used).', 'keys_added': keys,
-                'network_link': link}
+        return {'moved': False, 'reason': 'No Social tab data in that Signal folder (already moved, or never used).', 'keys_added': keys}
     socialfeed.init(src)  # an older Signal file gets every column this version reads
     old = sqlite3.connect(db, timeout=20)
     old.row_factory = sqlite3.Row
@@ -139,7 +105,7 @@ def move(src, to, env_file=None, delete_source=False):
         for suffix in ('', '-wal', '-shm'):
             Path(str(db) + suffix).unlink(missing_ok=True)
         deleted = True
-    return {'moved': True, 'signal': before, 'wizard_social': after, 'added': added, 'keys_added': keys, 'network_link': link,
+    return {'moved': True, 'signal': before, 'wizard_social': after, 'added': added, 'keys_added': keys,
             'deleted_from_signal': deleted, 'missing': missing}
 
 

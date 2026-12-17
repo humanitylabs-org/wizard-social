@@ -5,11 +5,11 @@ description: Connect the owner's networks to Social, read and set its feed rules
 
 # Social
 
-Social is the owner's feed of everyone they follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky,
-Mastodon and the invite-only Wizard Social network, ranked by Jev against the owner's own plain-language rules.
+Social is the owner's feed of everyone they follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and
+Mastodon, ranked by Jev against the owner's own plain-language rules.
 
 - `social_rules_get` returns the rules: `all` plus one per network (youtube, instagram, tiktok, x, reddit, bluesky,
-  mastodon, wizard-social).
+  mastodon).
 - `social_rules_set {network, rules}` replaces one of them when the owner asks, for example "show me less crypto on X"
   -> read the X rules, then set them to the old text plus "no posts about crypto". Jev re-ranks the feed and lists
   what the rules leave out under Filtered out. Never set rules the owner did not ask for.
