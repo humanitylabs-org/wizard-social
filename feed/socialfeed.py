@@ -1,5 +1,6 @@
 """Wizard Social's feed (humanitylabs-org/wizard-social#7, moved here from Wizard Signal's Social tab, wizard-signal#22): follow your Instagram, TikTok, X, YouTube, Reddit, Bluesky and
-Mastodon accounts, and the people you follow on the invite-only Wizard Social network, in one agent-ranked feed.
+Mastodon accounts in one agent-ranked feed. The invite-only Wizard Social network was taken out of the app
+(wizard-social#47: only its owner could join); files it left on a box are kept but never read.
 On for everyone (no switch).
 
 How it works, read-only:
@@ -38,8 +39,9 @@ except ImportError:  # stock Python image of an installed Wizard (wizard-signal#
 
 NETWORKS = {
     'youtube': 'YouTube', 'instagram': 'Instagram', 'tiktok': 'TikTok', 'x': 'X', 'reddit': 'Reddit',
-    'bluesky': 'Bluesky', 'mastodon': 'Mastodon', 'wizard-social': 'Wizard Social'}
-ORDER = ('youtube', 'instagram', 'tiktok', 'x', 'reddit', 'bluesky', 'mastodon', 'wizard-social')
+    'bluesky': 'Bluesky', 'mastodon': 'Mastodon'}
+ORDER = ('youtube', 'instagram', 'tiktok', 'x', 'reddit', 'bluesky', 'mastodon')
+GONE = {'wizard-social': 'Wizard Social is no longer in Social: only its owner could join it.'}  # wizard-social#47
 DEFAULT_INTERVAL = 2 * 3600
 INTERVALS = (3600, 2 * 3600, 4 * 3600, 6 * 3600, 12 * 3600, 24 * 3600)
 FIRST_FETCH_DAYS = 7          # a new account: posts from the last week only
@@ -124,15 +126,13 @@ def put(c, key, value):
 
 
 # ----- providers -----
-def provider(network, portal=False, data_dir=None):
+def provider(network, data_dir=None):
     """(connected, what connects it)."""
     if network == 'x':  # a SocialData key, or the owner signed in to X in their Wizard's browser (#40)
         return (bool(os.environ.get('SOCIALDATA_API_KEY') or (data_dir and x_signed_in(data_dir))),
                 'Sign in to X on the Connect screen (free), or add a SocialData API key in Social’s settings (Following).')
     if network in ('instagram', 'tiktok'):
         return bool(os.environ.get('APIFY_TOKEN')), 'Add an Apify token in Social’s settings (Following).'
-    if network == 'wizard-social':
-        return bool(portal), 'Open Network in Social and link it once: your feed then reads the people you follow there.'
     return True, ''  # YouTube feeds, Reddit RSS, Bluesky and Mastodon are free public feeds
 
 
@@ -516,31 +516,6 @@ def fetch_tiktok(follows, since, receipt, state):
     return posts, [], round(cost, 5)
 
 
-def fetch_wizard_social(follows, since, receipt, server=None):
-    """Posts (kind 1) from the people the owner follows on Wizard Social (their own kind 3 list), read with this app's
-    own linked agent key (social_network.py). Names come from the network's member list."""
-    import social_network as network
-    try:
-        events, names, people = network.posts(server, since)
-    except network.NetworkError as e:
-        return [], [str(e)], 0.0
-    receipt('social-wizard', {'people': len(people), 'returned': len(events)})
-    portal = network.status(server).get('portal', '')  # Open: the post in the owner's own portal, else in this app's Network
-    posts = []
-    for e in events:
-        posts.append({'id': 'wizard-social:' + e['id'][:40], 'network': 'wizard-social', 'account': e['pubkey'],
-                      'author': names.get(e['pubkey']) or e['pubkey'][:10], 'author_name': names.get(e['pubkey'], ''),
-                      'text': str(e.get('content', ''))[:2000], 'url': portal + '/#post/' + e['id'] if portal else 'network/#post/' + e['id'], 'published_at': iso(e.get('created_at')), 'kind': 'post'})
-    return posts, [], 0.0
-
-
-def wizard_social_follows(data_dir, server):
-    """The Wizard Social network needs no import: it follows whoever the owner follows there (one row stands for it)."""
-    with db(data_dir) as c:
-        if not c.execute("SELECT 1 FROM follows WHERE network='wizard-social'").fetchone():
-            c.execute("INSERT INTO follows VALUES ('wizard-social','*','people you follow','People you follow on Wizard Social','',1,?,'portal','{}')", (stamp(),))
-
-
 FETCH = {'youtube': fetch_youtube, 'bluesky': fetch_bluesky, 'mastodon': fetch_mastodon, 'x': fetch_x,
          'instagram': fetch_instagram, 'tiktok': fetch_tiktok}
 
@@ -837,8 +812,8 @@ def profile_url(network, handle):
 
 
 def import_follows(data_dir, network, *, text=None, upload=None, filename='', handle=None, google=False):
-    if network not in NETWORKS or network == 'wizard-social':
-        raise ValueError('Unknown network')
+    if network not in NETWORKS:
+        raise ValueError(GONE.get(network, 'Unknown network'))
     if google:
         if network != 'youtube':
             raise ValueError('Only YouTube reads follows from the Google app')
@@ -899,7 +874,7 @@ def rules_get(data_dir):
 
 def rules_set(data_dir, network, rules):
     if network not in ('all',) + ORDER:
-        raise ValueError('network must be one of all, ' + ', '.join(ORDER))
+        raise ValueError(GONE.get(network, 'network must be one of all, ' + ', '.join(ORDER)))
     if not isinstance(rules, str) or len(rules) > MAX_RULES:
         raise ValueError(f'rules must be text up to {MAX_RULES} characters')
     with db(data_dir) as c:
@@ -956,6 +931,8 @@ def rank_pending(data_dir, server, limit=200, wait=False):
             return 0  # without Jev the feed stays in time order and says so; nothing is marked
         todo, retry_before = [], stamp(now() - dt.timedelta(seconds=RETRY_AFTER))
         for r in rows:
+            if r['network'] not in NETWORKS:
+                continue  # posts a removed network left on the box (wizard-social#47) are kept, never ranked
             text = rules_for(rules, r['network'])
             # New rules, or Jev could not score it last time (outage, timeout): ask (again). A failure never hides a post.
             if text and (r['key'] != rules_key(text) or (r['score'] is None and (r['at'] or '') <= retry_before)):
@@ -979,16 +956,18 @@ def rank_soon(data_dir, server):
 
 
 # ----- fetch -----
-def fetch_network(data_dir, network, server, portal=False):
+def fetch_network(data_dir, network, server):
     CHECKING.add(network)
     try:
-        return _fetch_network(data_dir, network, server, portal)
+        return _fetch_network(data_dir, network, server)
     finally:
         CHECKING.discard(network)
 
 
-def _fetch_network(data_dir, network, server, portal=False):
-    ok, _why = provider(network, portal, data_dir)
+def _fetch_network(data_dir, network, server):
+    if network not in NETWORKS:
+        return None
+    ok, _why = provider(network, data_dir)
     with db(data_dir) as c:
         follows = [dict(r, _data_dir=str(data_dir)) for r in c.execute('SELECT * FROM follows WHERE network=? AND enabled=1', (network,))]
         marks = get(c, 'watermarks', {})
@@ -1006,8 +985,6 @@ def _fetch_network(data_dir, network, server, portal=False):
     try:
         if network == 'reddit':
             posts, errors, cost = fetch_reddit(follows, since, receipt, st)
-        elif network == 'wizard-social':
-            posts, errors, cost = fetch_wizard_social(follows, since, receipt, server)
         elif network in ('instagram', 'tiktok', 'x'):
             posts, errors, cost = FETCH[network](follows, since, receipt, st)
         else:
@@ -1015,9 +992,6 @@ def _fetch_network(data_dir, network, server, portal=False):
         failed = ''
     except Exception as e:  # noqa: BLE001 - a provider failure is the run's error
         posts, errors, cost, failed = [], [], 0.0, str(e)[:200]
-    if network == 'wizard-social':
-        for p in posts:
-            p['account'] = '*'
     with db(data_dir) as c:
         known = {r[0] for r in c.execute('SELECT account FROM follows WHERE network=? AND enabled=1', (network,))}
     posts = [p for p in posts if p['account'] in known]  # only accounts the owner follows (and has not turned off)
@@ -1052,7 +1026,7 @@ def _fetch_network(data_dir, network, server, portal=False):
     return {'network': network, 'posts': len(posts), 'error': error, 'cost_usd': cost}
 
 
-def tick(data_dir, server, portal=False):
+def tick(data_dir, server):
     """Fetch every network that is due (worker loop). Never raises."""
     out = []
     try:
@@ -1060,28 +1034,28 @@ def tick(data_dir, server, portal=False):
             due = get(c, 'due', {})
             nets = [r[0] for r in c.execute('SELECT DISTINCT network FROM follows WHERE enabled=1')]
         for n in nets:
-            if due.get(n, 0) <= time.time() and provider(n, portal, data_dir)[0]:
-                out.append(fetch_network(data_dir, n, server, portal))
+            if n in NETWORKS and due.get(n, 0) <= time.time() and provider(n, data_dir)[0]:
+                out.append(fetch_network(data_dir, n, server))
         rank_pending(data_dir, server)
     except Exception as e:  # noqa: BLE001
         print('social tick:', type(e).__name__, str(e)[:160], flush=True)
     return out
 
 
-def checking(data_dir, network=None, portal=False):
+def checking(data_dir, network=None):
     """Mark the networks a Check now is about to fetch, before its thread starts, so the very next page load already
     shows them as being checked (the refresh button stays busy until each is done)."""
     with db(data_dir) as c:
         nets = [r[0] for r in c.execute('SELECT DISTINCT network FROM follows WHERE enabled=1')]
-    nets = [n for n in nets if (network in (None, 'all', n)) and provider(n, portal, data_dir)[0]]
+    nets = [n for n in nets if n in NETWORKS and (network in (None, 'all', n)) and provider(n, data_dir)[0]]
     CHECKING.update(nets)
     return nets
 
 
-def fetch_now(data_dir, server, network=None, portal=False):
-    nets = checking(data_dir, network, portal)
+def fetch_now(data_dir, server, network=None):
+    nets = checking(data_dir, network)
     try:
-        out = [fetch_network(data_dir, n, server, portal) for n in nets]
+        out = [fetch_network(data_dir, n, server) for n in nets]
     finally:
         CHECKING.difference_update(nets)
     rank_pending(data_dir, server)
@@ -1089,7 +1063,7 @@ def fetch_now(data_dir, server, network=None, portal=False):
 
 
 # ----- what the page and the agent read -----
-def networks(data_dir, portal=False):
+def networks(data_dir):
     week = stamp(now() - dt.timedelta(days=7))
     with db(data_dir) as c:
         counts = {r['network']: dict(r) for r in c.execute('SELECT network,COUNT(*) AS n,SUM(enabled) AS on_ FROM follows GROUP BY network')}
@@ -1100,19 +1074,17 @@ def networks(data_dir, portal=False):
         due = get(c, 'due', {})
     out = []
     for n in ORDER:
-        if n == 'wizard-social' and not portal:
-            continue
-        ok, why = provider(n, portal, data_dir)
+        ok, why = provider(n, data_dir)
         cnt = counts.get(n, {})
         run = last.get(n) or {}
         # Due now (an import sets due=0; a run sets the next time when it ends): the feed loop is fetching it, so the page
         # keeps refreshing until its posts are in.
         fetching = bool(ok and cnt.get('on_') and (due.get(n, 0) <= time.time() or n in CHECKING))
-        out.append({'id': n, 'name': NETWORKS[n], 'provider': ok, 'connected': bool(ok and (cnt.get('on_') or n == 'wizard-social')),
+        out.append({'id': n, 'name': NETWORKS[n], 'provider': ok, 'connected': bool(ok and cnt.get('on_')),
                     'not_connected': '' if ok else why, 'accounts': cnt.get('n', 0), 'active': cnt.get('on_') or 0, 'posts': posts.get(n, 0),
                     'last_fetch': run.get('at'), 'error': run.get('error', ''), 'cost_7d_usd': round(cost.get(n) or 0, 4),
                     'interval_seconds': iv.get(n, DEFAULT_INTERVAL), 'next_fetch': due.get(n), 'fetching': fetching,
-                    'importable': {'file': n in ('instagram', 'tiktok', 'x', 'youtube'), 'paste': n != 'wizard-social', 'handle': n in ('bluesky', 'mastodon'),
+                    'importable': {'file': n in ('instagram', 'tiktok', 'x', 'youtube'), 'paste': True, 'handle': n in ('bluesky', 'mastodon'),
                                    'google': n == 'youtube' and bool(google_link()[0])}})
     return out
 
@@ -1141,12 +1113,12 @@ def judge(score, error, text):
     return True, ''
 
 
-def feed(data_dir, network='all', portal=False, limit=200):
+def feed(data_dir, network='all', limit=200):
     """The Social tab: posts for one network (or All), ranked by the agent; the left-out ones with their reason."""
-    nets = {n['id']: n for n in networks(data_dir, portal)}
+    nets = {n['id']: n for n in networks(data_dir)}
     live = [n for n, v in nets.items() if v['connected']]
     if network != 'all' and network not in NETWORKS:
-        raise ValueError('Unknown network')
+        raise ValueError(GONE.get(network, 'Unknown network'))
     with db(data_dir) as c:
         rules = get(c, 'rules', {})
         rows = c.execute('SELECT p.*,s.score,s.error,s.rules AS key FROM posts p JOIN follows f ON f.network=p.network AND f.account=p.account AND f.enabled=1 '

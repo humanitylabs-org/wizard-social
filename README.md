@@ -2,7 +2,7 @@
 
 Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon, in one feed your agent ranks.
 Social is a WizardOS app: it opens on a network switcher (All · YouTube · Instagram · TikTok · X · Reddit ·
-Bluesky · Mastodon · Wizard Social) and one feed of the people you follow there, ranked by your agent against your own
+Bluesky · Mastodon) and one feed of the people you follow there, ranked by your agent against your own
 plain-language rules ("no posts about crypto", "news from Reddit first").
 
 <p>
@@ -32,25 +32,20 @@ What it does with your data:
   every couple of hours, read-only (X may lock accounts it sees reading automatically, more likely on a server).
 - Everything stays in the app's own data folder on your Wizard.
 
-The invite-only Wizard Social network is one more network in the switcher, with its own screens inside the app
-(Network: your people, invites, your posts and your identity). It is described below as the network layer.
-
 ## For developers: the Wizard app (`feed/`)
 
 On a Wizard, the app is called Social: an App Store app (`wizard.md`, `runtipi/`, `runtime.package: source`): the App Manager
 mounts this repository read-only and runs `python feed/server.py` on the stock Python image (standard library only;
 `feed/httplite.py` stands in for `requests`). It opens on the network switcher (All · YouTube · Instagram · TikTok ·
-X · Reddit · Bluesky · Mastodon · Wizard Social) and the agent-ranked feed that used to be Wizard Signal's Social tab
+X · Reddit · Bluesky · Mastodon) and the agent-ranked feed that used to be Wizard Signal's Social tab
 (wizard-signal#22). Following holds who you follow per network and this app's provider keys (SocialData, Apify,
 YouTube Data API, Jev); MCP at `POST /mcp` offers `social_rules_get` / `social_rules_set`; `/api/switches` lists no
-switches (on for everyone). Data: `/data` (`social-feed.sqlite`, `keys.json`, `receipts/`, `social-agent.key`,
-`portal-preferences.json`).
+switches (on for everyone). Data: `/data` (`social-feed.sqlite`, `keys.json`, `receipts/`).
 
-Network (`/network/`) is this repository's portal client built for the app (`web/vendor/wizard-social-network.js`,
-`npm run build`; CI fails when it drifts): people, invites, your posts and identity, with the owner's key in their
-browser as in a personal portal. `feed/portal_host.py` answers its `api/config` and `api/preferences` and passes its
-network calls and relay socket through to the network unchanged (still signed by the owner for the network's own
-address), so it also works in a sandboxed app window. Signed in, the client links the app's reading key (kind 10090).
+The app has no Network tab: the invite-only network layer below was taken out of it (wizard-social#47, only its owner
+could join). Files an older version left (`social-agent.key`, `network.json`, `portal-preferences.json`, its posts) stay
+in `/data` untouched and unread; the relay itself is not affected. `feed/portal_host.py` now only passes the Browser
+app's sign-in viewer (`/handoff/`) through.
 
 - Tests: `cd feed && SOCIAL_TEST_SCRATCH=$TMPDIR python3 -m unittest test_socialfeed` (synthetic providers only).
 - Run it like a box with fake providers: `python3 feed/qa_fake_server.py --port 19707` and the `SOCIAL_*` variables in
@@ -60,10 +55,10 @@ address), so it also works in a sandboxed app window. Signed in, the client link
 
 # The Wizard Social network layer
 
-Below the feed sits the Wizard Social network: personal, agent-hosted Nostr portals sharing an invitation-only
-network. Each person hosts their own portal; the shared relay distributes signed events. Following and chronological
-display happen on each client. No recommendation injection. On a Wizard you reach it from the app's Network screen;
-the sections below are for running a personal portal on your own host.
+This repository also holds the Wizard Social network: personal, agent-hosted Nostr portals sharing an
+invitation-only network. Each person hosts their own portal; the shared relay distributes signed events. Following and
+chronological display happen on each client. No recommendation injection. It is not part of the Social app on a Wizard
+(wizard-social#47); the sections below are for running a personal portal on your own host.
 
 ## Install a personal portal with your agent
 

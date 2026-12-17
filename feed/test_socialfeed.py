@@ -16,7 +16,6 @@ from unittest.mock import patch
 import server as s  # puts httplite in place of requests on a stock Python
 import requests
 
-import social_network as network
 import qa_fake_server
 import qa_fake_social
 import safeguards
@@ -650,65 +649,42 @@ class SocialFeedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sf.set_interval(s.DATA, 'reddit', 5)
 
-    def test_wizard_social_once_this_apps_key_is_linked(self):
-        owner, friend, stranger = 'a' * 64, 'b' * 64, 'c' * 64
-        now = int(time.time())
-
-        class Relay:
-            def __init__(self, *a, **k):
-                pass
-
-            def call(self, path, *a, **k):
-                return {'members': [{'pubkey': owner, 'name': 'Me'}, {'pubkey': friend, 'name': 'Friend'}, {'pubkey': stranger, 'name': 'Stranger'}],
-                        'agent': {'pubkey': 'f' * 64, 'owner': linked[0]}}
-
-            def query(self, f):
-                if f['kinds'] == [3]:
-                    return [{'id': 'd' * 64, 'pubkey': owner, 'created_at': now, 'kind': 3, 'tags': [['p', friend]], 'content': ''}]
-                return [{'id': 'e' * 64, 'pubkey': friend, 'created_at': now - 60, 'kind': 1, 'tags': [], 'content': 'Hello from a friend'},
-                        {'id': '9' * 64, 'pubkey': stranger, 'created_at': now - 60, 'kind': 1, 'tags': [], 'content': 'Not followed'}]
-        linked = [None]
-        with patch.object(network, 'Relay', Relay):
-            self.assertFalse(s.wizard_social())  # not linked yet: no Wizard Social network
-            self.assertNotIn('wizard-social', [n['id'] for n in sf.networks(s.DATA, portal=False)])
-            linked[0] = owner
-            network.refresh(s)
-            self.assertTrue(s.wizard_social())
-            self.assertEqual(network.status(s)['owner_name'], 'Me')
-            sf.wizard_social_follows(s.DATA, s)
-            out = sf.tick(s.DATA, s, portal=True)
-        self.assertEqual(out[0]['posts'], 1)
-        d = sf.feed(s.DATA, 'wizard-social', portal=True)
-        self.assertEqual([(x['author'], x['text']) for x in d['items']], [('Friend', 'Hello from a friend')])
-        self.assertIn('wizard-social', d['switcher'])
-        self.assertIn('Hello from a friend', [x['text'] for x in sf.feed(s.DATA, 'all', portal=True)['items']])
-
-    def test_network_setup_with_the_owners_portal(self):
-        from http.server import BaseHTTPRequestHandler
-
-        class Portal(BaseHTTPRequestHandler):
-            def do_GET(self):
-                body = json.dumps({'name': 'Wizard Social', 'networkApi': 'http://127.0.0.1:9', 'protocol': 1}).encode()
-                self.send_response(200 if self.path == '/api/config' else 404)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *a):
-                pass
-        portal = ThreadingHTTPServer(('127.0.0.1', 0), Portal)
-        threading.Thread(target=portal.serve_forever, daemon=True).start()
-        try:
-            origin = f'http://127.0.0.1:{portal.server_port}'
-            with self.assertRaises(ValueError):
-                network.configure(s, 'https://user:pw@example.com/path')
-            st = network.configure(s, origin)  # the relay at :9 does not answer: not linked, and it says so
-            self.assertEqual((st['portal'], st['network'], st['linked']), (origin, 'http://127.0.0.1:9', False))
-            self.assertEqual(st['link_url'], f"{origin}/#link-agent={st['agent_pubkey']}&link-app=wizard-social")
-            self.assertTrue(st['error'])
-            self.assertFalse(s.wizard_social())
-        finally:
-            portal.shutdown()
+    def test_wizard_social_network_is_gone_and_its_data_is_kept(self):
+        """wizard-social#47: the invite-only network is out of Social; what an older version left on the box stays."""
+        import sys
+        with sf.db(s.DATA) as c:  # an install that had linked the network: its follow row, a post, its files
+            c.execute("INSERT INTO follows VALUES ('wizard-social','*','people you follow','People you follow on Wizard Social','',1,?,'portal','{}')", (sf.stamp(),))
+            post = {'id': 'wizard-social:' + 'e' * 40, 'network': 'wizard-social', 'account': '*', 'author': 'Friend',
+                    'text': 'Hello from a friend', 'url': 'network/#post/' + 'e' * 64, 'published_at': sf.stamp(), 'kind': 'post'}
+            c.execute('INSERT INTO posts VALUES (?,?,?,?,?,?)', (post['id'], 'wizard-social', '*', json.dumps(post), post['published_at'], sf.stamp()))
+            sf.put(c, 'view', 'wizard-social')
+        for name in ('network.json', 'social-agent.key', 'portal-preferences.json'):
+            (s.DATA / name).write_text('{}')
+        sf.import_follows(s.DATA, 'reddit', text='python')
+        self.assertNotIn('wizard-social', [n['id'] for n in sf.networks(s.DATA)])
+        runs = sf.tick(s.DATA, s)
+        self.assertEqual([r['network'] for r in runs], ['reddit'])  # never fetched, so no failed run either
+        d = sf.feed(s.DATA, 'all')
+        self.assertNotIn('wizard-social', d['switcher'])
+        self.assertNotIn('Hello from a friend', [x['text'] for x in d['items']])
+        self.assertEqual(s.last_view(), 'all')
+        for call in (lambda: sf.feed(s.DATA, 'wizard-social'), lambda: sf.rules_set(s.DATA, 'wizard-social', 'friends first'),
+                     lambda: sf.import_follows(s.DATA, 'wizard-social', text='me')):
+            with self.assertRaisesRegex(ValueError, 'no longer in Social'):
+                call()
+        self.assertNotIn('wizard-social', sf.rules_get(s.DATA)['rules'])
+        refused = s.mcp({'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call',
+                         'params': {'name': 'social_rules_set', 'arguments': {'network': 'wizard-social', 'rules': 'friends first'}}})['result']
+        self.assertTrue(refused['isError'])
+        self.assertIn('no longer in Social', refused['content'][0]['text'])
+        enum = {t['name']: t for t in s.MCP_TOOLS}['social_rules_set']['inputSchema']['properties']['network']['enum']
+        self.assertNotIn('wizard-social', enum)
+        self.assertNotIn('social_network', sys.modules)  # nothing on the box asks the relay any more
+        for name in ('network.json', 'social-agent.key', 'portal-preferences.json'):
+            self.assertTrue((s.DATA / name).exists(), name)
+        with sf.db(s.DATA) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM posts WHERE network='wizard-social'").fetchone()[0], 1)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM follows WHERE network='wizard-social'").fetchone()[0], 1)
 
     def test_spread_at_most_n_in_a_row(self):
         items = [{'network': 'x', 'account': 'a'}] * 5 + [{'network': 'x', 'account': 'b'}] * 2
@@ -744,13 +720,6 @@ class SocialFeedTests(unittest.TestCase):
         sf.set_interval(signal, 'reddit', 3600)
         sf.tick(signal, s)
         s.DATA = social
-        import nostr
-        import sqlite3
-        nostr.load_or_create_key(signal / 'social-agent.key')  # Signal was linked to the owner's portal
-        with sqlite3.connect(signal / 'signal.sqlite') as c:
-            c.execute('CREATE TABLE preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-            c.execute("INSERT INTO preferences VALUES ('social', ?)", (json.dumps({'portal': 'https://me.example', 'network': 'https://net.example',
-                                                                                  'owner': 'a' * 64, 'owner_name': 'Me'}),))
         env = Path(self.tmp.name) / 'app.env'
         env.write_text('SOCIALDATA_API_KEY=sd-signal\nAPIFY_TOKEN="ap-signal"\nOTHER=x\n')
         first = mv.move(signal, social, env)
@@ -761,74 +730,14 @@ class SocialFeedTests(unittest.TestCase):
         self.assertEqual({n['id']: n['interval_seconds'] for n in sf.networks(social)}['reddit'], 3600)
         self.assertEqual(first['keys_added'], ['APIFY_TOKEN', 'SOCIALDATA_API_KEY'])
         self.assertEqual(json.loads((social / 'keys.json').read_text())['APIFY_TOKEN'], 'ap-signal')
-        self.assertTrue(first['network_link'])  # the Wizard Social network needs no new link
-        self.assertEqual((social / 'social-agent.key').read_text(), (signal / 'social-agent.key').read_text())
-        st = network.status(s)
-        self.assertEqual((st['linked'], st['portal'], st['network']), (True, 'https://me.example', 'https://net.example'))
-        self.assertTrue(s.wizard_social())
         again = mv.move(signal, social, env, delete_source=True)
         self.assertEqual(again['added'], {'follows': 0, 'posts': 0, 'scores': 0, 'runs': 0})
         self.assertEqual(again['keys_added'], [])
-        self.assertFalse(again['network_link'])  # already linked here: kept
         self.assertEqual(again['wizard_social'], first['wizard_social'])
         self.assertTrue(again['deleted_from_signal'])
         self.assertFalse((signal / 'social-feed.sqlite').exists())
         self.assertFalse(mv.move(signal, social, env)['moved'])  # nothing left to move
 
-
-    def test_portal_screens_inside_the_app(self):
-        """Network (ask 2): the portal client is served under /network/, its preferences need a member's signed request,
-        and only the client's own network calls are passed on."""
-        import base64
-        import hashlib
-        import nostr
-        import portal_host
-        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
-        oldport, s.PORT = s.PORT, srv.server_port
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        u = f'http://127.0.0.1:{srv.server_port}/wizard-social/network'
-        owner = '1' * 63 + '2'
-        me = nostr.public_key(owner)
-        member = {'pubkey': me}
-
-        def signed(path, method='GET', body=b'', url=None):
-            tags = [['u', url or u + path], ['method', method], ['nonce', os.urandom(8).hex()]]
-            if body:
-                tags.append(['payload', hashlib.sha256(body).hexdigest()])
-            e = nostr.make_event(owner, 27235, tags)
-            return {'Authorization': 'Nostr ' + base64.b64encode(json.dumps(e).encode()).decode(), 'X-Network-Authorization': 'proof',
-                    **({'Content-Type': 'application/json'} if body else {})}
-
-        class Me:
-            status_code = 200
-
-            def json(self):
-                return {'member': member}
-        real = requests.request
-
-        def fake_request(method, url, **kw):
-            return Me() if url.endswith('/api/me') else real(method, url, **kw)
-        try:
-            cfg = requests.get(u + '/api/config').json()
-            self.assertEqual((cfg['proxy'], cfg['socket'], cfg['wizardAgent']), ('/network-api', '/relay', network.agent_pubkey(s)))
-            self.assertIn('Opening your network', requests.get(u + '/').text)
-            self.assertEqual(requests.get(u + '/app.js').status_code, 200)
-            self.assertEqual(requests.get(u + '/network-api/api/query').status_code, 404)  # only the client's own calls
-            self.assertEqual(requests.get(u + '/api/preferences').status_code, 401)
-            with patch.object(portal_host.requests, 'get', side_effect=lambda url, **kw: fake_request('GET', url, **kw)):
-                h = signed('/api/preferences')
-                self.assertEqual(requests.get(u + '/api/preferences', headers=h).json(), {'saved': []})
-                self.assertEqual(requests.get(u + '/api/preferences', headers=h).status_code, 401)  # never twice
-                body = json.dumps({'saved': ['a' * 64]}).encode()
-                self.assertEqual(requests.request('PUT', u + '/api/preferences', data=body, headers=signed('/api/preferences', 'PUT', body)).json()['saved'], ['a' * 64])
-                self.assertEqual(requests.get(u + '/api/preferences', headers=signed('/api/preferences')).json()['saved'], ['a' * 64])
-                wrong = signed('/api/preferences', url='https://evil.example/network/api/preferences')
-                self.assertEqual(requests.get(u + '/api/preferences', headers=wrong).status_code, 401)
-                member = {'pubkey': 'f' * 64}  # not this key's member: refused
-                self.assertEqual(requests.get(u + '/api/preferences', headers=signed('/api/preferences')).status_code, 401)
-        finally:
-            srv.shutdown()
-            s.PORT = oldport
 
     def test_http_routes_work_with_no_switch(self):
         srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
@@ -858,8 +767,14 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(requests.post(u + '/api/social-feed/view', json={'network': 'x'}, headers=h).json()['network'], 'x')
             self.assertEqual(requests.get(u + '/api/social-feed').json()['network'], 'x')
             self.assertEqual(requests.post(u + '/api/social-feed/view', json={'network': 'nope'}, headers=h).status_code, 400)
-            st = requests.get(u + '/api/network').json()
-            self.assertEqual((st['linked'], st['portal']), (False, ''))
+            # the removed Network screen (wizard-social#47): no relay status, and its old address opens the app
+            self.assertEqual(requests.get(u + '/api/network').status_code, 404)
+            self.assertEqual(requests.get(u + '/api/network?check=1').status_code, 404)
+            self.assertEqual(requests.post(u + '/api/network/check', json={}, headers=h).status_code, 404)
+            for old in ('/network', '/network/', '/network/app.js'):
+                r = requests.get(u + old, allow_redirects=False)
+                self.assertEqual((r.status_code, r.headers.get('Location')), (308, '/wizard-social/'), old)
+            self.assertEqual(requests.get(u + '/api/social-feed?network=wizard-social').json()['network'], 'all')
             self.assertEqual(requests.get(u + '/api/switches').json()['switches'], [])
             sw = {'X-Wizard-Switch': '1', **h}
             self.assertEqual(requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': False}, headers=sw).status_code, 404)
@@ -889,8 +804,7 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(again['added'], 0)
             self.assertFalse(s.WAKE.is_set())  # nothing new: no extra paid fetch
             ticks = []
-            with patch.object(s.socialfeed, 'tick', side_effect=lambda *a: ticks.append(time.time())), \
-                    patch.object(s.network, 'connected', return_value=False):
+            with patch.object(s.socialfeed, 'tick', side_effect=lambda *a: ticks.append(time.time())):
                 s.WAKE.clear()
                 loop = threading.Thread(target=s.feed_loop, daemon=True)
                 loop.start()
@@ -936,13 +850,13 @@ class SocialFeedTests(unittest.TestCase):
         self.assertIn('href="favicon.svg"', (static / 'index.html').read_text())
         self.assertIn('fill="oklch(0.79 ', (static / 'favicon.svg').read_text())  # the app colour, hue 322 (palette.tone)
         self.assertIn(' 322)"', (static / 'favicon.svg').read_text())
-        for f in (static / 'index.html', static / 'network.html', root / 'src' / 'icon.svg', root / 'src' / 'app.js'):
+        for f in (static / 'index.html', root / 'src' / 'icon.svg', root / 'src' / 'app.js'):
             self.assertNotIn('>w.<', f.read_text(), f)
 
 
 class DisplayNameTests(unittest.TestCase):
-    """The app is called Social wherever owners see its name (humanitylabs-org/wizard-os#1675); the invite-only network
-    keeps its own name, Wizard Social, and the app id stays wizard-social so installs update in place."""
+    """The app is called Social wherever owners see its name (humanitylabs-org/wizard-os#1675); the app id stays
+    wizard-social so installs update in place."""
 
     def test_app_is_called_social(self):
         root = Path(__file__).resolve().parent.parent
@@ -956,7 +870,8 @@ class DisplayNameTests(unittest.TestCase):
         app = (root / 'feed/static/app.js').read_text()
         self.assertIn('<h1>Social</h1>', app)
         self.assertNotIn('<h1>Wizard Social</h1>', app)
-        self.assertIn("'wizard-social': 'Wizard Social'", (root / 'feed/socialfeed.py').read_text())  # the network tab
+        self.assertNotIn("network:'Network'", app)  # no Network tab (wizard-social#47)
+        self.assertNotIn('Wizard Social', md + cfg['description'] + (root / 'skill/SKILL.md').read_text())
 
 
 if __name__ == '__main__':

@@ -4,8 +4,8 @@ id: wizard-social
 name: Social
 type: service
 category: app
-version: 0.4.15
-summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky, Mastodon and Wizard Social in one feed your agent ranks.
+version: 0.4.16
+summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon in one feed your agent ranks.
 personal_data: reads who you follow and their public posts
 tags: [communication]
 license: MIT
@@ -52,7 +52,7 @@ switches:
 
 # Social
 
-Opens on the network switcher (All · YouTube · Instagram · TikTok · X · Reddit · Bluesky · Mastodon · Wizard Social)
+Opens on the network switcher (All · YouTube · Instagram · TikTok · X · Reddit · Bluesky · Mastodon)
 and one feed of the people you follow there, ranked by your agent against your own plain-language rules
 (humanitylabs-org/wizard-social#7; this used to be Wizard Signal's Social tab, wizard-signal#22).
 
@@ -62,9 +62,7 @@ through the Google app (it asks the owner's permission there). The box fetches t
 every 2 hours (free public feeds for YouTube, Reddit, Bluesky and Mastodon; SocialData for X; Apify for Instagram and
 TikTok, capped at $0.50 a run), keeps a receipt and the cost of every run, and the agent ranks them with
 `social_rules_get` / `social_rules_set`. Read-only: it never signs in to, posts to or likes anything on those networks.
-The invite-only Wizard Social network is one more network, and its own screens are inside the app (Network: your
-people, invites, your posts and your identity; the owner's key stays in their browser, encrypted). Once the owner is
-signed in there, the app links its own reading key, so the people they follow show in the feed with no separate step.
+The tabs are Feed and Following; an old `#network` or `network/` address opens the Feed (wizard-social#47).
 
 Connect your networks (humanitylabs-org/wizard-social#11, on for everyone): the first
 screen and the empty Feed become one Connect screen, a tile per network saying its state in plain words; a tap runs the

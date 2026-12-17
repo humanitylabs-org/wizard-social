@@ -21,42 +21,28 @@ function working(el,label,fn){if(!el)return Promise.resolve().then(fn);if(el.get
 async function api(path,body,{timeout=20000}={}){const ctrl=new AbortController(),timer=setTimeout(()=>{ctrl.timedOut=true;ctrl.abort()},timeout);
   try{const r=await fetch(new URL('api/'+path,base),{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal:ctrl.signal});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.error||'Unable to connect');return d}
   catch(e){if(ctrl.timedOut)throw Error('Your Wizard took too long to answer.');throw e}finally{clearTimeout(timer)}}
-let route='feed',keys=null,net=null;
-const ROUTES={feed:'Feed',following:'Following',network:'Network'};
+let route='feed',keys=null;
+const ROUTES={feed:'Feed',following:'Following'};
 function tabs(){return `<nav class="social-tabs" aria-label="Social">${Object.entries(ROUTES).map(([r,l])=>`<button class="social-tab-button" data-action="nav" data-id="${r}"${route===r?' aria-current="page"':''}>${l}</button>`).join('')}<span class="spacer"></span>${route==='feed'?`<button class="wz-icon-button" data-action="fetch" aria-label="Check for new posts" title="Check for new posts">${icon('refresh')}</button>`:''}</nav>`}
 function keysPanel(){if(!keys)return `<section class="wz-sec social-keys"><p class="social-note">Loading keys…</p></section>`;
   return `<section class="wz-sec social-keys" aria-labelledby="keys-h"><h2 class="wz-sec-h" id="keys-h">Keys</h2><p class="social-note">Paid providers use your own keys. They stay on your Wizard and are never shown again here.</p><form data-form="keys">${keys.keys.map(k=>`<label class="social-key"><span>${esc(k.label)} ${k.set?`<span class="wz-pill ok">set${k.from==='install'?' at install':''}</span>`:'<span class="wz-pill off">not set</span>'}</span><span class="social-key-row"><input class="wz-field" type="password" name="${esc(k.id)}" autocomplete="off" spellcheck="false" placeholder="${k.set?'Paste a new key to replace it':'Paste key'}" aria-label="${esc(k.label)}">${k.from==='settings'?`<button class="wz-button quiet" type="button" data-action="clear-key" data-id="${esc(k.id)}">Remove</button>`:''}</span></label>`).join('')}<button class="wz-button" type="submit">Save keys</button></form><p class="social-note">YouTube subscriptions come through the Google app: ${keys.google?'connected, use Import from Google under YouTube.':'install the Google app to import them from there.'}</p></section>`}
-// Network: the invite-only Wizard Social network, inside the app (network/: people, invites, your posts, identity).
-// Your key stays in this browser, encrypted; once you are signed in there the app links its own key for the feed.
-function networkPanel(){if(!net)return `<section class="wz-sec"><p class="social-note">Loading…</p></section>`;
-  const link=safe(net.link_url),portal=safe(net.portal);
-  return `<section class="wz-sec social-network" aria-labelledby="net-h"><h2 class="wz-sec-h" id="net-h">Wizard Social network</h2>
-    <div class="wz-conn"><div class="wz-main"><b>${net.linked?'In your feed'+(net.owner_name?' as '+esc(net.owner_name):''):'Not in your feed yet'}</b><small>${net.linked?'Posts from the people you follow show under Wizard Social and in All.':'Open Wizard Social and sign in once (or join with an invite). The people you follow then show in your feed.'}${net.error?' · '+esc(net.error):''}</small></div><span class="wz-pill ${net.linked?'ok':'off'}">${net.linked?'on':'off'}</span></div>
-    <div class="wz-actions"><a class="wz-button" href="network/">Open Wizard Social</a>${net.linked?'':'<button class="wz-button quiet" data-action="network-check">Check again</button>'}</div>
-    <p class="social-note">Your people, invites, your posts and your identity. Your key stays in this browser, encrypted; your Wizard reads the feed with a key of its own.</p>
-    <details class="wz-more"><summary>Use your own portal instead</summary>${portal&&!net.changing?`<p class="social-note">${esc(net.portal)}</p><div class="wz-actions">${!net.linked&&link?`<a class="wz-button quiet" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Link in your portal</a>`:''}<a class="wz-button quiet" href="${esc(portal)}/" target="_blank" rel="noopener noreferrer">Open your portal</a><button class="wz-button quiet" data-action="network-change">Change portal</button></div>`:`<form class="social-import" data-form="portal"><input class="wz-field" name="portal" inputmode="url" autocomplete="url" placeholder="Your portal, like https://social.example.com" aria-label="Your Wizard Social portal address"><button class="wz-button quiet" type="submit">Connect</button></form>`}</details></section>`}
-async function loadNetwork(){try{net=await api('network?check=1',undefined,{timeout:30000})}catch(e){toast(e.message);net={portal:''}}if(route==='network')render()}
-async function connectPortal(f){const portal=String(new FormData(f).get('portal')||'').trim();if(!portal)return toast('Enter your portal address');toast('Asking your portal…');net=await api('network',{portal},{timeout:40000});render()}
 function render(){
   const connect=route==='following'&&ConnectUI.on; // wizard-social#11: Following opens on the Connect screen, today's list under its fold
-  $('#app').innerHTML=`<div class="wz-app"><header class="wz-head"><h1>Social</h1></header>${tabs()}<main class="wz-scroll" id="content">${route==='post'?'<div class="social-post-host"></div>':route==='feed'?'<div class="social-host"></div>':route==='network'?networkPanel():connect?'<section class="wz-sec social-connect-host"></section>':'<section class="wz-sec social-following-host"></section>'+keysPanel()}</main></div>`;
-  bind();if(route==='post')SocialUI.post($('.social-post-host'),postLink());else if(route==='feed')SocialUI.open($('.social-host'));else if(route==='network'){SocialUI.close();if(!net)loadNetwork()}else if(connect){SocialUI.close();ConnectUI.paint($('.social-connect-host'),{keys:window.ConnectKeys,feed:()=>navigate('feed')})}else{SocialUI.close();SocialUI.sources($('.social-following-host'));if(!keys)loadKeys()}}
+  $('#app').innerHTML=`<div class="wz-app"><header class="wz-head"><h1>Social</h1></header>${tabs()}<main class="wz-scroll" id="content">${route==='post'?'<div class="social-post-host"></div>':route==='feed'?'<div class="social-host"></div>':connect?'<section class="wz-sec social-connect-host"></section>':'<section class="wz-sec social-following-host"></section>'+keysPanel()}</main></div>`;
+  bind();if(route==='post')SocialUI.post($('.social-post-host'),postLink());else if(route==='feed')SocialUI.open($('.social-host'));else if(connect){SocialUI.close();ConnectUI.paint($('.social-connect-host'),{keys:window.ConnectKeys,feed:()=>navigate('feed')})}else{SocialUI.close();SocialUI.sources($('.social-following-host'));if(!keys)loadKeys()}}
 // The keys inside the Connect screen's "More ways and settings" fold.
 window.ConnectKeys=el=>{const show=()=>{if(!el.isConnected)return;el.innerHTML=keysPanel();const f=el.querySelector('form[data-form="keys"]');if(f)f.onsubmit=submitWith(f,'Saving…',saveKeys);el.querySelectorAll('[data-action]').forEach(b=>b.onclick=pressAct(b))};if(keys)show();else loadKeys().then(show)}
 async function loadKeys(){try{keys=await api('settings')}catch(e){toast(e.message);keys={keys:[],google:false}}if(route==='following'){const el=$('.social-keys');if(el){el.outerHTML=keysPanel();bind()}}}
-const BUSY={'network-check':'Checking…','clear-key':'Removing…'}; // the actions that wait on the box (fetch keeps SocialUI.busy until it settles)
+const BUSY={'clear-key':'Removing…'}; // the actions that wait on the box (fetch keeps SocialUI.busy until it settles)
 const pressAct=el=>e=>{e.preventDefault();working(BUSY[el.dataset.action]!==undefined&&el,BUSY[el.dataset.action],()=>act(el.dataset.action,el.dataset.id,el)).catch(err=>toast(err.message))};
 const submitWith=(f,label,fn)=>e=>{e.preventDefault();working(f.querySelector('button[type=submit],button:not([type])'),label,()=>fn(f)).catch(err=>toast(err.message))};
 function bind(){$$('#app [data-action]').forEach(el=>el.onclick=pressAct(el));
-  const f=$('form[data-form="keys"]');if(f)f.onsubmit=submitWith(f,'Saving…',saveKeys);
-  const n=$('form[data-form="portal"]');if(n)n.onsubmit=submitWith(n,'Asking…',connectPortal)}
+  const f=$('form[data-form="keys"]');if(f)f.onsubmit=submitWith(f,'Saving…',saveKeys)}
 async function saveKeys(f){const changes={};for(const inp of f.querySelectorAll('input[type=password]'))if(inp.value.trim())changes[inp.name]=inp.value.trim();if(!Object.keys(changes).length)return toast('Paste a key first');keys=await api('settings',{keys:changes});toast('Keys saved');render()}
 async function act(action,id,el){
   if(action==='nav')return navigate(id);
   // Busy at once (wizard-social#17's standard): the button spins and ignores taps until the Feed says the check is done.
   if(action==='fetch'){if(el?.getAttribute('aria-busy')==='true')return;SocialUI.busy(el,true);try{await api('social-feed/fetch',{});toast('Checking for new posts…');await SocialUI.reload()}catch(e){SocialUI.busy(el,false);throw e}return}
-  if(action==='network-check'){net=await api('network/check',{},{timeout:30000});toast(net.linked?'Your people are in your feed':'Not yet: sign in in Wizard Social first');return render()}
-  if(action==='network-change'){net=Object.assign({},net,{portal:'',changing:true});return render()}
   if(action==='clear-key'){keys=await api('settings',{keys:{[id]:''}});toast('Key removed');return render()}
 }
 // Screens are hash routes; Back goes Following -> Feed and never leaves the app (WizardApp.back.useHistory when hosted).
@@ -65,7 +51,8 @@ function navigate(next){if(!ROUTES[next])next='feed';if(next===route)return;rout
 const hashOf=r=>r==='feed'?'#social':'#'+r;
 // One X post opened from its link: /?post=<link> (wizard-social#39), the address a link tap in Wizard opens.
 const postLink=()=>new URLSearchParams(location.search).get('post')||'';
-function fromHash(){if(postLink()){route='post';return}const [r,n]=location.hash.slice(1).split('/');route=r==='following'||r==='network'?r:'feed';if(route==='feed'&&n)SocialUI.setNetwork(n)}
+function fromHash(){if(postLink()){route='post';return}const [r,n]=location.hash.slice(1).split('/');route=r==='following'?r:'feed';if(route==='feed'&&n)SocialUI.setNetwork(n)}
 addEventListener('popstate',e=>{SocialUI.closeOverlay();const before=route;const r=e.state?.route;if(r&&ROUTES[r]&&!postLink())route=r;else fromHash();if(route!==before)render()});
 try{if(window.WizardApp?.version===1){WizardApp.ready({name:'wizard-social'});WizardApp.back.useHistory({isRoot:()=>route==='feed'||route==='post'})}}catch{}
-fromHash();history.replaceState({route},'',location.hash||(route==='post'?location.href:hashOf(route)));ConnectUI.load().finally(render);
+// An address of a screen Social no longer has (#network, wizard-social#47) becomes the Feed's own, so Back stays in the app.
+fromHash();history.replaceState({route},'',route==='post'?location.hash||location.href:/^#(social|following)(\/|$)/.test(location.hash)?location.hash:hashOf(route));ConnectUI.load().finally(render);

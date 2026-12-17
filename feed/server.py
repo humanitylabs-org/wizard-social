@@ -2,8 +2,7 @@
 """Wizard Social as a Wizard app (humanitylabs-org/wizard-social#7).
 
 Opens on the network switcher and the agent-ranked feed (moved here from Wizard Signal's Social tab, wizard-signal#22):
-who you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon, and the people you follow on the
-invite-only Wizard Social network. Its own settings hold the provider keys; its MCP endpoint offers the agent
+who you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon. Its own settings hold the provider keys; its MCP endpoint offers the agent
 `social_rules_get` / `social_rules_set`. Standard library only (httplite.py stands in for requests), so it runs on the
 stock Python image. Everything lives in this app's own data folder (`/data`).
 """
@@ -24,13 +23,12 @@ except ImportError:  # the stock Python image of an installed Wizard
     sys.modules['requests'] = httplite
 import connect  # noqa: E402
 import portal_host  # noqa: E402
-import social_network as network  # noqa: E402
 import socialfeed  # noqa: E402
 import xpost  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.15'
+VERSION = '0.4.16'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
@@ -140,14 +138,6 @@ def receipt(provider, key, data):
     (DATA / 'receipts' / f'{provider}-{name}.json').write_text(json.dumps(data, ensure_ascii=False, indent=2))
 
 
-def wizard_social():
-    """The invite-only network is in the feed once the owner has linked this app's agent key (social_network.py)."""
-    try:
-        return network.connected(sys.modules[__name__])
-    except Exception:  # noqa: BLE001 - an unreadable key file or state never stops the feed
-        return False
-
-
 def init():
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / 'receipts').mkdir(exist_ok=True)
@@ -156,13 +146,10 @@ def init():
 
 
 def fetch_soon(network_id=None):
-    """Check now, in the background (Check now, or right after the owner's key linked this app)."""
+    """Check now, in the background."""
     me = sys.modules[__name__]
-    portal = wizard_social()
-    if portal:
-        socialfeed.wizard_social_follows(DATA, me)
-    socialfeed.checking(DATA, network_id, portal)  # shows as busy from this answer on, not only once the thread runs
-    threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, network_id, portal), name='social-fetch', daemon=True).start()
+    socialfeed.checking(DATA, network_id)  # shows as busy from this answer on, not only once the thread runs
+    threading.Thread(target=socialfeed.fetch_now, args=(DATA, me, network_id), name='social-fetch', daemon=True).start()
 
 
 def imported(out):
@@ -177,13 +164,7 @@ def feed_loop():
     """Fetches each followed network when it is due (every 2 h by default). Its own thread: an Apify run takes minutes."""
     while not STOP.is_set():
         apply_keys()  # keys saved by the page, or moved in from Signal by move_from_signal.py
-        try:
-            portal = network.connected(sys.modules[__name__], check=True)
-        except Exception:  # noqa: BLE001
-            portal = False
-        if portal:
-            socialfeed.wizard_social_follows(DATA, sys.modules[__name__])
-        socialfeed.tick(DATA, sys.modules[__name__], portal)
+        socialfeed.tick(DATA, sys.modules[__name__])
         WAKE.wait(30)
         WAKE.clear()
 
@@ -207,7 +188,7 @@ def remember_view(shown):
 # ----- MCP: the owner's agent reads and sets the feed rules -----
 MCP_TOOLS = [
     {'name': 'social_rules_get', 'description': "The owner's plain-language rules for their Social feed: one text for All and one per network "
-                                                '(youtube, instagram, tiktok, x, reddit, bluesky, mastodon, wizard-social).',
+                                                '(youtube, instagram, tiktok, x, reddit, bluesky, mastodon).',
      'inputSchema': {'type': 'object', 'properties': {}}},
     {'name': 'social_rules_set', 'description': 'Set the Social feed rules for one network, or "all" for every network, when the owner asks '
                                                 '(for example "show me less crypto on X"). Replaces that network\'s rules text; send the whole new text. '
@@ -389,16 +370,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, xpost.replies(DATA, url, cursor, receipt=receipt))
             except ValueError as e:
                 return self.send(400, {'error': str(e)[:180]})
-        if path == '/api/network':  # ?check=1: ask the relay now (the Network screen, after signing in there)
-            me = sys.modules[__name__]
-            if parse_qs(q).get('check') != ['1']:
-                return self.send(200, network.status(me))
-            st = network.refresh(me)
-            if st['linked']:
-                fetch_soon('wizard-social')
-            return self.send(200, st)
-        if path == '/network' or path.startswith('/network/'):
-            return self.portal('GET', path[len('/network'):])
+        if path == '/network' or path.startswith('/network/'):  # the removed Network screen (wizard-social#47): the Feed
+            return self.send(308, b'', 'text/plain', {'Location': BASE + '/'})
         if path.startswith('/api/social-feed'):
             query = parse_qs(q)
 
@@ -407,7 +380,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if path == '/api/social-feed':
                     shown = one('network') or last_view()
-                    return self.send(200, dict(socialfeed.feed(DATA, shown, wizard_social()), on=True,
+                    shown = 'all' if shown in socialfeed.GONE else shown  # a page still on a removed network (#47)
+                    return self.send(200, dict(socialfeed.feed(DATA, shown), on=True,
                                                rules_all=socialfeed.rules_get(DATA)['rules']))
                 if path == '/api/social-feed/accounts':
                     return self.send(200, {'network': one('network'), 'accounts': socialfeed.accounts(DATA, one('network'))})
@@ -423,56 +397,14 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(200, file.read_bytes(), mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
 
     def do_PUT(self):
-        path = self.route()[0]
-        if path.startswith('/network/'):
-            return self.portal('PUT', path[len('/network'):])
         return self.send(405, {'error': 'Method not allowed'})
 
     def handoff(self, path, q):
         return portal_host.handoff(socialfeed.app_link(connect.BROWSER_APP)[0], self, self.command, path, q)
 
-    def portal(self, method, sub):
-        """The portal's own screens inside the app (portal_host.py). Every call that changes or reads owner data is
-        signed by the owner's key (NIP-98) and checked by the network itself, so a page of another origin gets nowhere."""
-        me = sys.modules[__name__]
-        try:
-            if sub == '/relay':
-                return portal_host.relay_socket(me, self)
-            raw = b''
-            if method != 'GET':
-                length = int(self.headers.get('Content-Length', '0'))
-                if not 0 <= length <= 24000:
-                    raise ValueError('Request too large')
-                raw = self.rfile.read(length)
-            if sub.startswith('/network-api/'):
-                code, out = portal_host.forward(me, method, sub[len('/network-api'):], dict(self.headers), raw)
-                return self.send(code, out)
-            if sub == '/api/config' and method == 'GET':
-                return self.send(200, portal_host.config(me))
-            if sub == '/api/preferences':
-                pk = portal_host.member_of_request(me, self, sub, raw)
-                return self.send(200, portal_host.preferences(me, pk, json.loads(raw) if method == 'PUT' else None))
-            if sub.startswith('/api/'):
-                return self.send(404, {'error': 'Not available in the app'})  # link previews: the client shows plain links
-            name = sub.lstrip('/')
-            if method != 'GET' or name not in portal_host.STATIC:
-                return self.send(404, {'error': 'Not found'})
-            if sub == '':
-                return self.send(308, b'', 'text/plain', {'Location': BASE + '/network/'})
-            file = ROOT.parent / portal_host.STATIC[name]
-            if not file.exists():
-                return self.send(404, {'error': 'Not found'})
-            return self.send(200, file.read_bytes(), mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
-        except PermissionError as e:
-            return self.send(401, {'error': str(e)})
-        except ValueError as e:
-            return self.send(400, {'error': str(e)[:180]})
-
     def do_POST(self):
         origin, host = self.headers.get('Origin'), self.headers.get('Host', '')
         path = self.route()[0]
-        if path.startswith('/network/'):
-            return self.portal('POST', path[len('/network'):])
         if path == '/mcp':
             # The owner's agent through the Wizard gateway: any Host, but never a browser page of another origin.
             if (origin and origin.lower() not in trusted_origins()) or self.headers.get('Sec-Fetch-Site') == 'cross-site':
@@ -507,15 +439,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {'error': 'Unknown switch'})
             if path == '/api/settings':
                 return self.send(200, save_keys(data.get('keys')))
-            if path == '/api/network':
-                if set(data) - {'portal'}:
-                    raise ValueError('Unknown field')
-                return self.send(200, network.configure(sys.modules[__name__], data.get('portal', '')))
-            if path == '/api/network/check':
-                st = network.refresh(sys.modules[__name__])
-                if st['linked']:
-                    fetch_soon('wizard-social')
-                return self.send(200, st)
             me, net = sys.modules[__name__], data.get('network', '')
             if path in ('/api/connect/import', '/api/connect/signin', '/api/connect/finish'):
                 if set(data) - {'network', 'username', 'accounts'}:
