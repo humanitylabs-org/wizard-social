@@ -110,9 +110,10 @@ class SocialFeedTests(unittest.TestCase):
             self.assertEqual(connect.found(s.DATA, {})['bluesky'], ('me.bsky.social', 'owner'))
         with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': str(Path(self.tmp.name) / 'none.json')}):
             st = {n['id']: n for n in connect.status(s.DATA)['networks']}
-            self.assertEqual(st['tiktok']['state'], 'connect')  # no Messenger: nothing found, nothing made up
-            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'tiktok'})['needs'], 'username')
-            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['needs'], 'signin')
+            self.assertIsNone(st['tiktok']['handle'])  # no Messenger: nothing found, nothing made up
+            # no Browser app either: no sign-in from here, the way that works instead (wizard-os#1816)
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'tiktok'})['needs'], 'unavailable')
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['needs'], 'unavailable')
 
     def test_signin_in_the_browser_app_then_social_reads_the_page_once(self):
         import connect
@@ -292,6 +293,77 @@ class SocialFeedTests(unittest.TestCase):
         self.assertTrue(connect._blocked_page({'title': 'Instagram', 'text': 'Please wait a few minutes before you try again.'}))
         self.assertFalse(connect._blocked_page({'title': 'Login • Instagram', 'text': 'Log in\nPhone number, username or email'}))
         self.assertFalse(connect._blocked_page({'title': 'Following', 'text': 'Following', 'links': [{'href': 'https://www.instagram.com/a/'}]}))
+        # Reddit's own block page for data-center addresses (wizard-os#1816)
+        self.assertTrue(connect._blocked_page({'title': 'Blocked', 'text': "You've been blocked by network security.\nTo continue, log in"}))
+
+    def test_connect_groups_say_what_each_network_needs_and_grey_out_signin_without_a_handoff(self):
+        """wizard-os#1816: what works right away comes first, each card says its need before the tap, and with a Browser
+        app that has no sign-in handoff (the one older WizardOS releases preinstall) no sign-in is offered: greyed, with
+        the way that works instead, for the screen and the agent alike."""
+        import connect
+        connect._MESSENGER.update(at=0.0, value={})
+        base = f'http://127.0.0.1:{self.fake.server_port}'
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
+        doc = json.loads(Path(grants).read_text())
+        for k in ('outgoing', 'provider_endpoints'):
+            doc[k].pop('browser', None)
+        old = Path(self.tmp.name) / 'old-browser.json'
+        old.write_text(json.dumps(doc))
+        qa_fake_social.BROWSER.update(session=None, done=False, page=None, reads=0, checks=0, blocked=set())
+        env = {'WIZARD_GRANTS_FILE': str(old), 'SOCIALDATA_API_KEY': '', 'APIFY_TOKEN': ''}
+        with patch.dict(os.environ, env), patch.object(s, 'imported', side_effect=lambda out: out):
+            st = connect.status(s.DATA)
+            self.assertFalse(st['handoff'])
+            g = {n['id']: (n['group'], n['state']) for n in st['networks']}
+            self.assertEqual(g, {'youtube': ('ready', 'connect'), 'bluesky': ('ready', 'connect'), 'mastodon': ('ready', 'connect'),
+                                 'x': ('step', 'connect'), 'instagram': ('unavailable', 'unavailable'),
+                                 'tiktok': ('unavailable', 'unavailable'), 'reddit': ('unavailable', 'unavailable')})
+            n = {x['id']: x for x in st['networks']}
+            self.assertEqual(n['youtube']['label'], 'Connect · allow once')
+            self.assertIn('username', n['bluesky']['note'])
+            self.assertIn('download file', n['instagram']['note'])
+            self.assertIn('paid Apify key', n['instagram']['note'])  # said before the tap, not after the import
+            self.assertIn('subreddits', n['reddit']['note'])
+            self.assertIn('SocialData key (paid)', n['x']['note'])
+            r = self.mcp_tool('social_import_following', {'network': 'instagram'})
+            self.assertEqual((r['needs'], r['handoff_url']), ('unavailable', None))
+            self.assertIn('download file', r['message'])
+            self.assertIn('Do not send a sign-in link', self.mcp_tool('social_signin_link', {'network': 'reddit'})['next'])
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'x'})['needs'], 'unavailable')
+            self.assertEqual(qa_fake_social.BROWSER['checks'], 0)
+            # The screen: groups in order, greyed tiles open the way that works, the first import opens the feed
+            after = [dict(x, state='connected', group='connected', fetches=True) if x['id'] == 'mastodon' else x for x in st['networks']]
+            case = {'networks': st['networks'], 'handoff': False, 'taps': ['instagram', 'mastodon'], 'after': after,
+                    'imports': {'mastodon': {'network': 'mastodon', 'added': 2, 'kept': 0, 'total': 2}}}
+            run = subprocess.run(['node', str(Path(__file__).with_name('test_connect_screen.mjs'))], input=json.dumps(case),
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            first, ig, masto = out['steps']
+            self.assertEqual(first['groups'], ['ready', 'step', 'unavailable'])
+            self.assertEqual(first['order'], ['youtube', 'bluesky', 'mastodon', 'x', 'instagram', 'tiktok', 'reddit'])
+            self.assertEqual(first['greyed'], ['instagram', 'tiktok', 'reddit'])
+            self.assertIn('Ready now', first['text'])
+            self.assertIn('Not on this Wizard', first['text'])
+            self.assertEqual((ig['more'], ig['fed']), (True, 0))  # its download file steps, no import, no sign-in sheet
+            self.assertNotIn('connect/import instagram', out['asked'])
+            self.assertEqual(masto['fed'], 1)  # the first network that brings posts: the feed opens by itself
+            self.assertEqual(masto['groups'][0], 'connected')
+            self.assertEqual(out['toasts'], ['2 added · 2 in Mastodon'])
+        # The Browser app with the handoff: sign-in needs one step, YouTube asks its Allow on the card
+        with patch.dict(os.environ, dict(env, WIZARD_GRANTS_FILE=grants)):
+            with sf.db(s.DATA) as c:
+                sf.put(c, 'youtube_needs', 'allow')
+            st = connect.status(s.DATA)
+            self.assertTrue(st['handoff'])
+            n = {x['id']: x for x in st['networks']}
+            self.assertEqual({k: v['group'] for k, v in n.items() if v['group'] == 'step'},
+                             {'instagram': 'step', 'tiktok': 'step', 'x': 'step', 'reddit': 'step'})
+            self.assertIn('sign-in', n['tiktok']['note'])
+            self.assertEqual((n['youtube']['label'], n['youtube']['group']), ('Allow YouTube', 'ready'))
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'reddit'})['needs'], 'signin')
+            self.assertEqual(self.mcp_tool('social_import_following', {'network': 'bluesky', 'username': 'me.bsky.social'})['added'], 2)
+            self.assertEqual({x['id']: x['group'] for x in connect.status(s.DATA)['networks']}['bluesky'], 'connected')
 
     def test_connect_status_names_the_shell_for_opening_the_google_app(self):
         """wizard-social#17: on a box that gives this app its own https://<box>:<port>, the Google app is not at
@@ -779,7 +851,7 @@ class SocialFeedTests(unittest.TestCase):
             sw = {'X-Wizard-Switch': '1', **h}
             self.assertEqual(requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': False}, headers=sw).status_code, 404)
             self.assertEqual(requests.get(u + '/api/connect').json()['switch'], True)
-            self.assertEqual(requests.post(u + '/api/connect/import', json={'network': 'reddit'}, headers=h).json()['needs'], 'signin')
+            self.assertEqual(requests.post(u + '/api/connect/import', json={'network': 'reddit'}, headers=h).json()['needs'], 'unavailable')
             keys = requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'yt-key'}}, headers=h).json()
             self.assertNotIn('yt-key', json.dumps(keys))
             self.assertEqual(requests.post(u + '/api/settings', json={'keys': {'YOUTUBE_API_KEY': 'x'}},
