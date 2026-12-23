@@ -5,8 +5,9 @@ that network when the box already knows it (Messenger's signed-in accounts, or a
 read who they follow:
 
 - YouTube: the Google app (`uses: [wizard-google]`), one tap; the first time the owner allows it once.
-- X: the owner's username, read through SocialData's public following list (no sign-in) when a SocialData key is set;
-  without one, a sign-in like Instagram's in the Wizard's own browser (#40), which also reads the posts (xbrowser.py).
+- X: the owner's username, read through the owner's TwitterAPI.io app when its switch `x-twitterapi` is on
+  (wizard-os#1826, xtwitterapi.py), else SocialData's public following list (no sign-in) when a SocialData key is set;
+  without either, a sign-in like Instagram's in the Wizard's own browser (#40), which also reads the posts (xbrowser.py).
 - Bluesky / Mastodon: the public API, as before.
 - Instagram / TikTok / Reddit: a following list only shows to the signed-in owner, so the agent reads it once from a
   page the owner signed in to (read-only) and hands the names to `import_following(accounts=[...])`.
@@ -20,6 +21,7 @@ import time
 from urllib.parse import quote
 
 import socialfeed as sf
+import xtwitterapi
 
 try:
     import requests
@@ -101,12 +103,19 @@ def x_by_signin():
     return not os.environ.get('SOCIALDATA_API_KEY')
 
 
-def by_signin(network):
-    return network in SIGNIN and (network != 'x' or x_by_signin())
+def x_path(data_dir=None):
+    """X's way in: the owner's TwitterAPI.io app when its switch is on (wizard-os#1826), else SocialData, else sign-in."""
+    if xtwitterapi.usable(data_dir):
+        return 'twitterapi'
+    return 'signin' if x_by_signin() else 'socialdata'
 
 
-def path_of(network, google):
-    return {'youtube': 'google' if google else 'paste', 'x': 'signin' if x_by_signin() else 'socialdata', 'bluesky': 'public', 'mastodon': 'public',
+def by_signin(network, data_dir=None):
+    return network in SIGNIN and (network != 'x' or x_path(data_dir) == 'signin')
+
+
+def path_of(network, google, data_dir=None):
+    return {'youtube': 'google' if google else 'paste', 'x': x_path(data_dir) if network == 'x' else '', 'bluesky': 'public', 'mastodon': 'public',
             'instagram': 'signin', 'tiktok': 'signin', 'reddit': 'signin'}[network]
 
 
@@ -127,14 +136,14 @@ def status(data_dir, known=None):
     for n in NETWORKS:
         r = rows[n]
         handle, src = me.get(n, (None, None))
-        p = path_of(n, google)
+        p = path_of(n, google, data_dir)
         if r['accounts']:
             state, label = 'connected', f"Connected · {r['accounts']} account{'' if r['accounts'] == 1 else 's'}"
         elif p == 'signin' and n in blocked:  # its sign-in page refused this Wizard's connection at the last tap (#27)
             state, label = 'blocked', 'Blocked from this server'
         elif p == 'signin' and not signin_ok:  # no sign-in handoff in this Wizard's Browser app (wizard-os#1816)
             state, label = ('connect', 'Add a SocialData key') if n == 'x' else ('unavailable', 'Sign-in not available here')
-        elif handle and p in ('socialdata', 'public', 'signin'):
+        elif handle and p in ('socialdata', 'twitterapi', 'public', 'signin'):
             state, label = 'found', f'Found you as {at(n, handle)}. Tap to import'
         elif n == 'youtube' and google:
             state, label = 'connect', 'Allow YouTube' if yt_needs == 'allow' else 'Connect · allow once'
@@ -143,7 +152,7 @@ def status(data_dir, known=None):
         note, group = _need(n, p, state, r, google, yt_needs, signin_ok)
         out.append({'id': n, 'name': r['name'], 'state': state, 'label': label, 'accounts': r['accounts'], 'posts': r['posts'],
                     'handle': handle, 'handle_from': src, 'handle_from_words': WHERE.get(src, ''), 'path': p,
-                    'needs_username': p in ('socialdata', 'public') and not handle, 'fetches': r['provider'], 'note': note,
+                    'needs_username': p in ('socialdata', 'twitterapi', 'public') and not handle, 'fetches': r['provider'], 'note': note,
                     'group': group, 'last_fetch': r['last_fetch'], 'error': r['error'],
                     **({'needs': yt_needs} if n == 'youtube' and yt_needs else {})})
     return {'switch': True, 'networks': out, 'google': google, 'handoff': signin_ok,
@@ -173,6 +182,9 @@ def _need(n, p, state, r, google, yt_needs, signin_ok):
         if yt_needs == 'google_scope':
             return 'Needs YouTube switched on for your account in the Google app: tap to open that step.', 'step'
         return 'Works now: allow once, then Social reads the channels you subscribe to through your Google app.', 'ready'
+    if p == 'twitterapi':
+        return ('Works now through your TwitterAPI.io app: tap to import.' if state == 'found' else
+                'Works now through your TwitterAPI.io app: needs only your username.'), 'ready'
     if p in ('public', 'socialdata'):
         return ('Works now: tap to import.' if state == 'found' else 'Works now: needs only your username.'), 'ready'
     return r['not_connected'], 'step'
@@ -184,8 +196,16 @@ def _socialdata():
     return xpool.SEARCH.rsplit('/twitter/', 1)[0]
 
 
-def x_following(username, receipt=None):
+def x_following(username, receipt=None, data_dir=None):
+    """Who @username follows: through the TwitterAPI.io app when its switch is on (wizard-os#1826), SocialData when that
+    fails or is not there."""
     key = os.environ.get('SOCIALDATA_API_KEY', '')
+    if xtwitterapi.usable(data_dir):
+        try:
+            return xtwitterapi.following(username, receipt)
+        except ValueError:
+            if not key:
+                raise
     if not key:
         raise ValueError('Add a SocialData API key (More ways and settings) to read who you follow on X.')
     site, auth = _socialdata(), {'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}
@@ -360,7 +380,7 @@ def signin_link(data_dir, network, known=None, handle=None):
     page (its sign-in page first when the owner is signed out). Without a Browser app, the owner signs in on the page
     itself and their agent reads it. When the network blocks that page from this Wizard's connection, it answers
     `blocked` with a plain message instead of a link to an error page."""
-    if not by_signin(network):
+    if not by_signin(network, data_dir):
         raise ValueError(f'{sf.NETWORKS.get(network, network)} needs no sign-in: import it with its username.')
     handle = handle or found(data_dir, known).get(network, (None, None))[0]
     login, page = SIGNIN[network][0], _page(network, handle)
@@ -472,7 +492,7 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
     handle, src = (sf._norm_handle(network, typed), 'owner') if typed else found(data_dir, known).get(network, (None, None))
     if typed and not handle:
         raise ValueError(f'That is not a {sf.NETWORKS[network]} username.')
-    if by_signin(network):
+    if by_signin(network, data_dir):
         if not handoff_ready():  # no sign-in possible from here: the way that works instead, never a dead-end sheet
             return dict(signin_link(data_dir, network, known, handle), needs='unavailable')
         done = None if typed else signin_finish(data_dir, network)
@@ -490,8 +510,8 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
         return dict(link, needs='signin', message=f'{sf.NETWORKS[network]} shows who you follow only when you are signed in.')
     if not handle:
         return {'network': network, 'needs': 'username', 'message': f'Your {sf.NETWORKS[network]} username, once.'}
-    if network == 'x':  # with a SocialData key (without one, the sign-in above)
-        rows = x_following(handle, receipt)
+    if network == 'x':  # TwitterAPI.io (its switch on) or a SocialData key (without either, the sign-in above)
+        rows = x_following(handle, receipt, data_dir)
         out = sf.add_accounts(data_dir, network, rows, 'follows of @' + handle)
     else:  # bluesky, mastodon: their public API
         out = sf.import_follows(data_dir, network, handle=handle)

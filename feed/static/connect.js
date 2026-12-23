@@ -9,7 +9,7 @@
 window.ConnectUI=(()=>{
   let on=false,st=null,host=null,sheet=null,poll=null,pollUntil=0,busy=new Set(),opts={};
   const SPIN='<span class="social-spinner" aria-hidden="true"></span>';
-  const NOTE={google:'Through your Google account',socialdata:'By your username, no sign-in',public:'From the public follows list',signin:'You sign in, Social reads it once',paste:'Paste channel links'};
+  const NOTE={google:'Through your Google account',socialdata:'By your username, no sign-in',twitterapi:'By your username, through your TwitterAPI.io app',public:'From the public follows list',signin:'You sign in, Social reads it once',paste:'Paste channel links'};
   async function load(){try{st=await api('connect');on=!!st.switch}catch{st=null;on=false}return on}
   // Groups, in order (wizard-os#1816): what works right away on this Wizard comes first, then what needs one more thing,
   // then the networks whose sign-in can't work here, greyed, each tap opening the way that does.

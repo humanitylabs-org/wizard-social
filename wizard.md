@@ -4,7 +4,7 @@ id: wizard-social
 name: Social
 type: service
 category: app
-version: 0.4.17
+version: 0.4.18
 summary: Everyone you follow on YouTube, Instagram, TikTok, X, Reddit, Bluesky and Mastodon in one feed your agent ranks.
 personal_data: reads who you follow and their public posts
 tags: [communication]
@@ -29,7 +29,7 @@ view:
   port: 9197
 provides: [social-feed]
 system: false
-uses: [wizard-google, messenger, browser]
+uses: [wizard-google, messenger, browser, wizard-twitterapi]
 needs: []
 health: /healthz
 # Other sites' links Wizard opens here (wizard-os spec/WIZARD_MD.md "Links the app opens", wizard-ux#3037): an X post
@@ -48,6 +48,11 @@ opens_links:
 switches:
   contract: wizard.app-switches/1
   path: /api/switches
+  # X through the owner's TwitterAPI.io app (wizard-os#1826): off until the owner turns it on (DECISIONS #118).
+  cloud:
+    x-twitterapi:
+      sends: your X username and the X handles you follow
+      to: TwitterAPI.io (through your TwitterAPI.io app)
 ---
 
 # Social
@@ -59,8 +64,9 @@ and one feed of the people you follow there, ranked by your agent against your o
 Following holds who you follow per network: a platform's data-download file (Instagram, TikTok, X), pasted handles,
 subreddit names, a Bluesky or Mastodon handle whose follows are read from the public API, or YouTube subscriptions
 through the Google app (it asks the owner's permission there). The box fetches those accounts' public posts itself
-every 2 hours (free public feeds for YouTube, Reddit, Bluesky and Mastodon; SocialData for X; Apify for Instagram and
-TikTok, capped at $0.50 a run), keeps a receipt and the cost of every run, and the agent ranks them with
+every 2 hours (free public feeds for YouTube, Reddit, Bluesky and Mastodon; SocialData for X, or the owner's
+TwitterAPI.io app once he turns on its switch `x-twitterapi`, wizard-os#1826; Apify for Instagram and TikTok,
+capped at $0.50 a run), keeps a receipt and the cost of every run, and the agent ranks them with
 `social_rules_get` / `social_rules_set`. Read-only: it never signs in to, posts to or likes anything on those networks.
 The tabs are Feed and Following; an old `#network` or `network/` address opens the Feed (wizard-social#47).
 

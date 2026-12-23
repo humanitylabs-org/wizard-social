@@ -32,7 +32,8 @@ and never ask for a data-download file before trying it:
    owner's words), the owner's own `handle` when the box already knows it and `handle_from` (`messenger`, `import` or
    `owner`). Never ask for a handle the box already found.
 2. `social_import_following {network}` for each network not connected yet; add `username` only when status had no
-   handle (ask the owner for it once). YouTube goes through the Google app, X through SocialData by username when
+   handle (ask the owner for it once). YouTube goes through the Google app, X through the owner's TwitterAPI.io app by username when
+   Social's switch `x-twitterapi` is on and that app has a key (wizard-os#1826), else through SocialData by username when
    a SocialData key is set (without one, X signs in like Instagram below: free, and the feed then reads X posts in
    that signed-in browser, read-only; X may lock accounts it sees reading automatically, more likely on a server),
    Bluesky and Mastodon through their public API. A second import adds no duplicates. The answer may say what is

@@ -16,6 +16,8 @@ Served by qa_fake_server.py. Point Wizard Social at it with:
                                                        /consumer/v1/read): its fixture viewer at /browser/handoff/ has a
                                                        "Done, give it back" button; the following page then links the
                                                        three IG_ACCOUNTS (TikTok: TT_ACCOUNTS, Reddit: 2 subreddits)
+                                                       and the TwitterAPI.io app's /api/status, /api/x-user-followings
+                                                       (@fixture_me follows 3) and /api/x-search (wizard-os#1826)
   (X without a SocialData key, #40: the Browser's x.com reads show @fixture_me's following page and timelines whose
    posts the /tweet-result embed serves; see x_browser_page)
   SOCIAL_FAKE_BLOCKED=instagram.com[,tiktok.com]      (on this fake) the Browser's read of that sign-in page shows Chrome's
@@ -56,6 +58,8 @@ X_USERS = {'fixture_me': '3000000001'}
 X_FOLLOWING = {'3000000001': ['fixture_x_gus', 'fixture_x_hal', 'fixture_x_ivy']}
 # The Browser app's sign-in handoff (humanitylabs-org/browser, /consumer/v1/handoff and /read) for Instagram/TikTok/Reddit.
 BROWSER_GRANT = 'fixture-browser-grant'
+TWITTERAPI_GRANT = 'fixture-twitterapi-grant'
+TWITTERAPI = {'status': 'connected', 'fail': None, 'calls': []}  # the owner's TwitterAPI.io app (wizard-os#1826)
 BROWSER = {'session': None, 'done': False, 'page': None, 'reads': 0, 'checks': 0, 'blocked': set()}
 # Sites whose sign-in page this fake Browser shows as Chrome's "HTTP ERROR 429" page, like Instagram does to a
 # data-center Wizard (wizard-social#27): BROWSER['blocked'] in tests, or SOCIAL_FAKE_BLOCKED=instagram.com,tiktok.com.
@@ -215,6 +219,8 @@ def handle_get(h):
     u = urlsplit(h.path)
     q = {k: v[0] for k, v in parse_qs(u.query).items()}
     path = u.path
+    if path == '/api/status':
+        return handle_twitterapi(h, path, {}) or True
     if path.startswith('/v2/'):
         return handle_apify_get(h, path)
     m = re.fullmatch(r'/r/([A-Za-z0-9_+]+)/new\.json', path)
@@ -356,9 +362,38 @@ def handle_google(h, path, body):
                           'channels': [{'id': cid, 'title': 'FAKE ' + handle[1:]} for handle, cid in YT.items()]})
 
 
+def handle_twitterapi(h, path, body):
+    """The TwitterAPI.io app's box-only API (wizard-twitterapi 0.1.6): status, who an account follows, X search. Like
+    the real app it refuses a browser Origin; TWITTERAPI['fail'] = (code, message) makes every data call fail."""
+    TWITTERAPI['calls'].append((path, body, h.headers.get('X-Wizard-Grant')))
+    if h.headers.get('Origin'):
+        return _send(h, 403, {'error': 'Box-only endpoint (scripts and the agent on this box).'})
+    if path == '/api/status':
+        return _send(h, 200, {'status': TWITTERAPI['status'], 'credentialStored': TWITTERAPI['status'] != 'not_connected'})
+    if TWITTERAPI['fail']:
+        return _send(h, TWITTERAPI['fail'][0], {'error': TWITTERAPI['fail'][1]})
+    if path == '/api/x-user-followings':
+        uid = X_USERS.get(str(body.get('handle') or '').lower())
+        if not uid:
+            return _send(h, 404, {'error': f"X account @{body.get('handle')} was not found or its follows are not public."})
+        users = [{'id': str(4000 + i), 'handle': a, 'name': a.replace('_', ' ').title(), 'verified': False, 'followers': 10,
+                  'avatar': ''} for i, a in enumerate(X_FOLLOWING[uid])]
+        return _send(h, 200, {'handle': body['handle'], 'count': len(users), 'followings': users, 'complete': True,
+                              'pages': 1, 'est_usd': 0.0006})
+    handles = [x for x in re.findall(r'from:([A-Za-z0-9_]+)', str(body.get('query') or '')) if x.lower().startswith('fixture_x')]
+    posts = [{'id': str(10 ** 17 + _num(x) * 1000 + i), 'handle': x, 'name': x.replace('_', ' ').title(), 'verified': True,
+              'text': f'{x} via TwitterAPI.io, post {i + 1}.' + (' crypto prices again, buy the dip.' if i == 1 else ''),
+              'url': f'https://x.com/{x}/status/{10 ** 17 + _num(x) * 1000 + i}', 'date': _iso(30 * i + 5),
+              'avatar': f'https://picsum.photos/seed/fxav{_num(x) % 7}/96/96',
+              'media': [f'https://picsum.photos/seed/fxta{i}/800/600'] if i == 0 else []} for x in handles for i in range(2)]
+    return _send(h, 200, {'count': len(posts), 'posts': posts, 'pages': 1, 'est_usd': round(len(posts) * 0.00015, 5)})
+
+
 def handle_post(h, body):
     """Apify's run API: POST /v2/acts/<actor>/runs (Bearer token) answers a finished run; its items at /v2/datasets."""
     u = urlsplit(h.path)
+    if u.path in ('/api/x-user-followings', '/api/x-search'):
+        return handle_twitterapi(h, u.path, body) or True
     if u.path in ('/consumer/v1/call', '/consumer/v1/request'):
         return handle_google(h, u.path, body) or True
     if u.path in ('/consumer/v1/handoff', '/consumer/v1/read', '/browser/handoff/done', '/handoff/done'):
@@ -439,6 +474,8 @@ def grants(path, base, messenger=True):
         doc['provider_endpoints']['messenger'] = base.rstrip('/')
         doc['outgoing']['browser'] = BROWSER_GRANT
         doc['provider_endpoints']['browser'] = base.rstrip('/')
+        doc['outgoing']['wizard-twitterapi'] = TWITTERAPI_GRANT
+        doc['provider_endpoints']['wizard-twitterapi'] = base.rstrip('/')
     open(path, 'w').write(json.dumps(doc))
     return path
 

@@ -63,7 +63,9 @@ class SocialFeedTests(unittest.TestCase):
 
     def test_no_switch_and_rules_tools_listed(self):
         sw = s.switches()['switches']
-        self.assertEqual(sw, [])  # the Connect screen (wizard-social#11) is on for everyone, like the feed
+        # the Connect screen (wizard-social#11) is on for everyone, like the feed; only X through TwitterAPI.io is a
+        # switch (wizard-os#1826), off by default
+        self.assertEqual([(x['id'], x['on'], x['default']) for x in sw], [('x-twitterapi', False, False)])
         names = [t['name'] for t in s.mcp({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
         self.assertEqual(names, ['social_rules_get', 'social_rules_set', 'social_connect_status', 'social_import_following',
                                  'social_signin_link', 'social_post_get'])
@@ -272,6 +274,84 @@ class SocialFeedTests(unittest.TestCase):
             with patch.object(sf, '_fetch_x_socialdata', side_effect=RuntimeError('Provider HTTP 402')):
                 run = sf.fetch_network(s.DATA, 'x', None)
             self.assertEqual(run['posts'], 6)
+
+    def test_x_through_the_owners_twitterapi_app_when_its_switch_is_on(self):
+        """wizard-os#1826: with TwitterAPI.io installed and the owner's switch x-twitterapi on, X needs only a username:
+        follows and posts come through that app (no SocialData key). Off (the default), nothing changes."""
+        import connect
+        import xtwitterapi
+        connect._MESSENGER.update(at=0.0, value={})
+        xtwitterapi._STATUS.update(key=None, at=0.0)
+        base = f'http://127.0.0.1:{self.fake.server_port}'
+        grants = qa_fake_social.grants(str(Path(self.tmp.name) / 'grants.json'), base)
+        qa_fake_social.TWITTERAPI.update(status='connected', fail=None, calls=[])
+        srv = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        oldport, s.PORT = s.PORT, srv.server_port
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = f'http://127.0.0.1:{srv.server_port}/wizard-social'
+        page = {'Origin': f'http://127.0.0.1:{srv.server_port}', 'Content-Type': 'application/json', 'X-Wizard-Switch': '1'}
+        try:
+            with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants, 'SOCIALDATA_API_KEY': ''}):
+                # Off by default: X is the sign-in path as before, and Social never even asks the TwitterAPI.io app.
+                sw = requests.get(u + '/api/switches').json()['switches']
+                self.assertEqual([(x['id'], x['on'], x['default'], x['reason'], x['issues']) for x in sw],
+                                 [('x-twitterapi', False, False, 'personal-data', ['humanitylabs-org/wizard-os#1826'])])
+                self.assertIn('TwitterAPI.io', sw[0]['cloud']['to'])
+                self.assertEqual({n['id']: n for n in connect.status(s.DATA)['networks']}['x']['path'], 'signin')
+                self.assertFalse(sf.provider('x', data_dir=s.DATA)[0])
+                self.assertEqual(qa_fake_social.TWITTERAPI['calls'], [])
+                # Only the owner's tap on a page turns it on (no Origin: refused), and the flip is recorded.
+                self.assertEqual(requests.post(u + '/api/switches', json={'id': 'x-twitterapi', 'on': True},
+                                               headers={'Content-Type': 'application/json', 'X-Wizard-Switch': '1'}).status_code, 403)
+                self.assertEqual(requests.post(u + '/api/switches', json={'id': 'x-twitterapi', 'on': True},
+                                               headers=dict(page, **{'X-Wizard-Switch': ''})).status_code, 403)
+                r = requests.post(u + '/api/switches', json={'id': 'x-twitterapi', 'on': True}, headers=dict(page, **{'Tailscale-User-Login': 'owner@example.com'}))
+                self.assertEqual(r.status_code, 200, r.text)
+                row = r.json()['switches'][0]
+                self.assertEqual((row['on'], row['owner_flip']['by']), (True, 'owner@example.com'))
+                # On: the X card works with just a username, through the TwitterAPI.io app.
+                x = {n['id']: n for n in connect.status(s.DATA)['networks']}['x']
+                self.assertEqual((x['path'], x['group'], x['state']), ('twitterapi', 'ready', 'found'))  # Messenger knows @fixture_me
+                self.assertIn('TwitterAPI.io', x['note'])
+                self.assertTrue(sf.provider('x', data_dir=s.DATA)[0])
+                with patch.object(s, 'imported', side_effect=lambda out: out):
+                    out = self.mcp_tool('social_import_following', {'network': 'x', 'username': 'fixture_me'})
+                self.assertEqual((out['added'], out['via']), (3, 'follows of @fixture_me'))
+                self.assertEqual(sorted(a['account'] for a in sf.accounts(s.DATA, 'x')), qa_fake_social.X_FOLLOWING['3000000001'])
+                run = sf.fetch_network(s.DATA, 'x', None)
+                self.assertEqual((run['posts'], run['error']), (6, ''))
+                posts = sf.feed(s.DATA, 'x')['items']
+                self.assertTrue(all('via TwitterAPI.io' in p['text'] and p['avatar'].startswith('https://') for p in posts))
+                self.assertEqual(sum(len(p['media']) for p in posts), 3)
+                calls = qa_fake_social.TWITTERAPI['calls']
+                self.assertTrue(all(c[2] == qa_fake_social.TWITTERAPI_GRANT for c in calls))
+                search = [c[1] for c in calls if c[0] == '/api/x-search']
+                self.assertEqual(len(search), 1)  # one search for up to 8 follows, not one call per account
+                self.assertRegex(search[0]['query'], r'^\(from:fixture_x_\w+ OR from:fixture_x_\w+ OR from:fixture_x_\w+\) .* since_time:\d{10}$')
+                # TwitterAPI.io failing with no SocialData key: the plain error, never a silent empty feed.
+                with sf.db(s.DATA) as c:
+                    sf.put(c, 'watermarks', {})
+                qa_fake_social.TWITTERAPI['fail'] = (402, 'Your TwitterAPI.io credit has run out.')
+                self.assertIn('credit has run out', sf.fetch_network(s.DATA, 'x', None)['error'])
+            # SocialData stays the fallback: with a key, a failing TwitterAPI.io falls back to SocialData.
+            with patch.dict(os.environ, {'WIZARD_GRANTS_FILE': grants}):
+                with sf.db(s.DATA) as c:
+                    sf.put(c, 'watermarks', {})
+                    c.execute("DELETE FROM posts WHERE network='x'")
+                run = sf.fetch_network(s.DATA, 'x', None)
+                self.assertEqual(run['error'], '')
+                self.assertTrue(run['posts'] > 0 and not any('via TwitterAPI.io' in p['text'] for p in sf.feed(s.DATA, 'x')['items']))
+                # The TwitterAPI.io app without a working key: the card is as before (SocialData).
+                qa_fake_social.TWITTERAPI.update(status='not_connected', fail=None)
+                xtwitterapi._STATUS.update(key=None, at=0.0)
+                self.assertEqual({n['id']: n for n in connect.status(s.DATA)['networks']}['x']['path'], 'socialdata')
+            # Off again: back to exactly the old paths.
+            self.assertEqual(requests.post(u + '/api/switches', json={'id': 'x-twitterapi', 'on': False}, headers=page).json()['switches'][0]['on'], False)
+            self.assertFalse(sf.switch_on(s.DATA, 'x-twitterapi'))
+        finally:
+            srv.shutdown()
+            s.PORT = oldport
+            qa_fake_social.TWITTERAPI.update(status='connected', fail=None, calls=[])
 
     def test_x_post_links_and_their_time(self):
         import xbrowser
@@ -847,7 +927,7 @@ class SocialFeedTests(unittest.TestCase):
                 r = requests.get(u + old, allow_redirects=False)
                 self.assertEqual((r.status_code, r.headers.get('Location')), (308, '/wizard-social/'), old)
             self.assertEqual(requests.get(u + '/api/social-feed?network=wizard-social').json()['network'], 'all')
-            self.assertEqual(requests.get(u + '/api/switches').json()['switches'], [])
+            self.assertEqual([(x['id'], x['on']) for x in requests.get(u + '/api/switches').json()['switches']], [('x-twitterapi', False)])
             sw = {'X-Wizard-Switch': '1', **h}
             self.assertEqual(requests.post(u + '/api/switches', json={'id': 'connect-screen', 'on': False}, headers=sw).status_code, 404)
             self.assertEqual(requests.get(u + '/api/connect').json()['switch'], True)

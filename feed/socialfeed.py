@@ -128,8 +128,9 @@ def put(c, key, value):
 # ----- providers -----
 def provider(network, data_dir=None):
     """(connected, what connects it)."""
-    if network == 'x':  # a SocialData key, or the owner signed in to X in their Wizard's browser (#40)
-        return (bool(os.environ.get('SOCIALDATA_API_KEY') or (data_dir and x_signed_in(data_dir))),
+    if network == 'x':  # a SocialData key, the owner signed in to X in their Wizard's browser (#40), or TwitterAPI.io
+        import xtwitterapi
+        return (bool(os.environ.get('SOCIALDATA_API_KEY') or (data_dir and x_signed_in(data_dir)) or xtwitterapi.usable(data_dir)),
                 'Sign in to X on the Connect screen (free), or add a SocialData API key in Social’s settings (Following).')
     if network in ('instagram', 'tiktok'):
         return bool(os.environ.get('APIFY_TOKEN')), 'Add an Apify token in Social’s settings (Following).'
@@ -350,6 +351,21 @@ def fetch_mastodon(follows, since, receipt):
     return posts, errors, 0.0
 
 
+# ----- this app's own switches (wizard.app-switches/1), kept on the box: DATA/switches.json {id: {on, owner_flip}} -----
+def switches_saved(data_dir):
+    try:
+        saved = json.loads((Path(data_dir) / 'switches.json').read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+    return {k: v for k, v in saved.items() if isinstance(v, dict) and isinstance(v.get('on'), bool)} if isinstance(saved, dict) else {}
+
+
+def switch_on(data_dir, switch_id):
+    """On only with the owner's recorded flip (a cloud switch, wizard-os DECISIONS #118)."""
+    row = switches_saved(data_dir).get(switch_id, {}) if data_dir else {}
+    return row.get('on') is True and isinstance(row.get('owner_flip'), dict)
+
+
 def x_signed_in(data_dir):
     """The owner signed in to X in their Wizard's browser and Social read who they follow there (#40)."""
     with db(data_dir) as c:
@@ -357,10 +373,19 @@ def x_signed_in(data_dir):
 
 
 def fetch_x(follows, since, receipt, state=None):
-    """SocialData when a key is set; the owner's signed-in browser without one, or when SocialData read nothing (#40)."""
+    """The owner's TwitterAPI.io app when its switch is on (wizard-os#1826); else, or when it fails, SocialData when a
+    key is set; the owner's signed-in browser without one, or when SocialData read nothing (#40)."""
     import xbrowser
+    import xtwitterapi
     data_dir = follows[0].get('_data_dir') if follows else None
     signed = bool(data_dir and x_signed_in(data_dir))
+    if xtwitterapi.usable(data_dir):
+        try:
+            return xtwitterapi.fetch(follows, since, receipt)
+        except ValueError as e:
+            if not (os.environ.get('SOCIALDATA_API_KEY') or signed):
+                raise
+            receipt('x-fallback', {'twitterapi_error': str(e)[:200]})
     if not os.environ.get('SOCIALDATA_API_KEY'):
         return xbrowser.fetch(follows, since, receipt, state if state is not None else {}, data_dir)
     try:

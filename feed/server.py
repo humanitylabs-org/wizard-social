@@ -11,6 +11,7 @@ import mimetypes
 import os
 import sys
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,11 +25,12 @@ except ImportError:  # the stock Python image of an installed Wizard
 import connect  # noqa: E402
 import portal_host  # noqa: E402
 import socialfeed  # noqa: E402
+import xtwitterapi  # noqa: E402
 import xpost  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.17'
+VERSION = '0.4.18'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
@@ -305,9 +307,40 @@ def mcp(msg):
     return {'jsonrpc': '2.0', 'id': i, 'error': {'code': -32601, 'message': 'Unknown method.'}}
 
 
+# wizard.app-switches/1. The feed (wizard-social#7) and the Connect screen (wizard-social#11) are on for everyone.
+# x-twitterapi is a cloud switch (wizard-os DECISIONS #118, declared in wizard.md switches.cloud): off by default, and
+# only the owner's own flip (POST from a page, X-Wizard-Switch: 1) turns it on; that flip is recorded as owner_flip.
+SWITCHES = [
+    {'id': xtwitterapi.SWITCH, 'name': 'X through TwitterAPI.io',
+     'description': "Read X through your TwitterAPI.io app when it's installed with a key: who you follow by username, "
+                    "and their posts. No SocialData key needed; SocialData stays the fallback.",
+     'default': False, 'reason': 'personal-data', 'issues': ['humanitylabs-org/wizard-os#1826'],
+     'cloud': {'sends': 'your X username and the X handles you follow', 'to': 'TwitterAPI.io (through your TwitterAPI.io app)'}},
+]
+SWITCH_LOCK = threading.Lock()
+
+
 def switches():
-    """wizard.app-switches/1: the feed (wizard-social#7) and the Connect screen (wizard-social#11) are on for everyone."""
-    return {'contract': 'wizard.app-switches/1', 'app': 'wizard-social', 'switches': []}
+    saved = socialfeed.switches_saved(DATA)
+    out = []
+    for s in SWITCHES:
+        row = saved.get(s['id']) or {}
+        on = row.get('on') is True and (not s.get('cloud') or isinstance(row.get('owner_flip'), dict))
+        out.append(dict(s, on=on, **({'owner_flip': row['owner_flip']} if on and s.get('cloud') else {})))
+    return {'contract': 'wizard.app-switches/1', 'app': 'wizard-social', 'switches': out}
+
+
+def switch_set(switch_id, on, by):
+    """The owner's flip. A cloud switch is stored on only with who flipped it and when (owner_flip)."""
+    if switch_id not in {s['id'] for s in SWITCHES}:
+        raise KeyError(switch_id)
+    with SWITCH_LOCK:
+        saved = socialfeed.switches_saved(DATA)
+        saved[switch_id] = {'on': on, **({'owner_flip': {'by': by, 'at': int(time.time())}} if on else {})}
+        tmp = DATA / 'switches.json.tmp'
+        tmp.write_text(json.dumps(saved))
+        os.replace(tmp, DATA / 'switches.json')
+    return switches()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -436,7 +469,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/switches':
                 if self.headers.get('X-Wizard-Switch') != '1':
                     return self.send(403, {'error': 'X-Wizard-Switch: 1 required'})
-                return self.send(404, {'error': 'Unknown switch'})
+                if set(data) - {'id', 'on'} or not isinstance(data.get('on'), bool):
+                    raise ValueError('Send {"id": "...", "on": true|false}')
+                if data['on'] and not origin:  # a cloud switch goes on only from the owner's own tap on a page
+                    return self.send(403, {'error': "Only this Wizard's owner can turn this on, from a page."})
+                try:
+                    return self.send(200, switch_set(data.get('id'), data['on'], (self.headers.get('Tailscale-User-Login') or 'owner').strip()[:200]))
+                except KeyError:
+                    return self.send(404, {'error': 'Unknown switch'})
             if path == '/api/settings':
                 return self.send(200, save_keys(data.get('keys')))
             me, net = sys.modules[__name__], data.get('network', '')
