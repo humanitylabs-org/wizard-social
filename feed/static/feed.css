@@ -104,6 +104,9 @@ body.social-viewer-open { overflow: hidden; }
 @container wz-app (min-width: 600px) { .social-connect-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .social-connect-tile { display: flex; align-items: center; gap: var(--wz-space-3); min-height: var(--wz-target, 44px); padding: var(--wz-space-3) var(--wz-space-4); border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); color: var(--ink); text-align: left; }
 .social-connect-tile[aria-busy="true"] { opacity: .7; }
+/* Grouped by what works on this Wizard (wizard-os#1816): a heading per group, greyed tiles whose sign-in can't work here */
+.social-connect-group { margin: var(--wz-space-2) 0 0; font-size: var(--wz-text-sm); font-weight: 600; color: var(--ink-2); }
+.social-connect-tile.is-unavailable { opacity: .6; border-style: dashed; }
 .social-connect-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .social-connect-copy strong { font-size: var(--wz-text-md); }
 .social-connect-label { color: var(--ink-2); overflow-wrap: anywhere; }

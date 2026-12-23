@@ -27,22 +27,25 @@ When the owner's Social has the Connect screen on (these three tools are listed)
 and never ask for a data-download file before trying it:
 
 1. `social_connect_status` lists every network (youtube, instagram, tiktok, x, reddit, bluesky, mastodon): its state
-   (`connected`, `found`, `connect`), the owner's own `handle` when the box already knows it and `handle_from`
-   (`messenger`, `import` or `owner`). Never ask for a handle the box already found.
+   (`connected`, `found`, `connect`, `blocked`, `unavailable`), its `group` (`ready`: works right away on this Wizard,
+   start there; `step`: needs one thing; `unavailable`: its sign-in can't work here), `note` (what it needs, in the
+   owner's words), the owner's own `handle` when the box already knows it and `handle_from` (`messenger`, `import` or
+   `owner`). Never ask for a handle the box already found.
 2. `social_import_following {network}` for each network not connected yet; add `username` only when status had no
    handle (ask the owner for it once). YouTube goes through the Google app, X through SocialData by username when
    a SocialData key is set (without one, X signs in like Instagram below: free, and the feed then reads X posts in
    that signed-in browser, read-only; X may lock accounts it sees reading automatically, more likely on a server),
    Bluesky and Mastodon through their public API. A second import adds no duplicates. The answer may say what is
    missing: `needs: allow` (the owner allows Social once in the Google app), `needs: google` (connect Google in
-   the Google app), `needs: username`, `needs: key` (a SocialData key under More ways and settings), `needs: signin`.
+   the Google app), `needs: username`, `needs: key` (a SocialData key under More ways and settings), `needs: signin`,
+   `needs: blocked` or `needs: unavailable` (no sign-in from here: tell the owner its `message`, never send a link).
 3. Instagram, TikTok, Reddit (and X without a SocialData key) show a following list only to the signed-in owner. `social_import_following
    {network}` answers `needs: signin` with `handoff_url`: the Browser app's signed-in browser, opened on that network's
    following page (its sign-in first). Send the owner that link once per network (it lasts 15 minutes); they sign in
    themselves and tap **Done, give it back**. Then call `social_import_following {network}` again: Social reads
    that page once itself, read-only (never like, follow, post or message), and answers with what it imported
    (`waiting: true` means the owner has not tapped Done yet; ask again later, not in a loop). Instagram and TikTok need
-   the owner's username once when status had none. Without `handoff_url` (no Browser app), read the `page` with your
+   the owner's username once when status had none. With `needs: unavailable` (this Wizard's Browser app has no sign-in handoff), read the `page` with your
    own signed-in browser if you have one and pass `accounts: [handles or subreddit names you read]`; otherwise say so
    and point the owner to the data download under More ways and settings.
 

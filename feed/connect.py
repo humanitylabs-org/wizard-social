@@ -123,6 +123,7 @@ def status(data_dir, known=None):
         yt_needs = sf.get(c, 'youtube_needs', '') if google else ''
         blocked = sf.get(c, 'signin_blocked', {})
     out = []
+    signin_ok = handoff_ready()
     for n in NETWORKS:
         r = rows[n]
         handle, src = me.get(n, (None, None))
@@ -131,30 +132,50 @@ def status(data_dir, known=None):
             state, label = 'connected', f"Connected · {r['accounts']} account{'' if r['accounts'] == 1 else 's'}"
         elif p == 'signin' and n in blocked:  # its sign-in page refused this Wizard's connection at the last tap (#27)
             state, label = 'blocked', 'Blocked from this server'
+        elif p == 'signin' and not signin_ok:  # no sign-in handoff in this Wizard's Browser app (wizard-os#1816)
+            state, label = ('connect', 'Add a SocialData key') if n == 'x' else ('unavailable', 'Sign-in not available here')
         elif handle and p in ('socialdata', 'public', 'signin'):
             state, label = 'found', f'Found you as {at(n, handle)}. Tap to import'
+        elif n == 'youtube' and google:
+            state, label = 'connect', 'Allow YouTube' if yt_needs == 'allow' else 'Connect · allow once'
         else:
             state, label = 'connect', 'Connect'
-        note = ''
-        if n == 'x' and state == 'blocked':
-            note = 'Tap for another way: a SocialData key.'
-        elif n == 'x' and p == 'signin' and not r['accounts']:
-            note = 'Sign in to X in your Wizard\'s browser (free), or add a SocialData key (paid, most reliable).'
-        elif not r['provider']:
-            note = r['not_connected']
-        elif state == 'blocked':
-            note = (f'Tap for another way: {r["name"]}\'s download file.' if n in ('instagram', 'tiktok') else
-                    'Tap for another way: paste your subreddits.')
-        elif p == 'signin':
-            note = 'Sign in once in your Wizard\'s browser; Social reads who you follow there, read-only.'
-        elif n == 'youtube' and not google:
-            note = 'Connect your Google account in the Google app first.'
+        note, group = _need(n, p, state, r, google, yt_needs, signin_ok)
         out.append({'id': n, 'name': r['name'], 'state': state, 'label': label, 'accounts': r['accounts'], 'posts': r['posts'],
                     'handle': handle, 'handle_from': src, 'handle_from_words': WHERE.get(src, ''), 'path': p,
                     'needs_username': p in ('socialdata', 'public') and not handle, 'fetches': r['provider'], 'note': note,
-                    'last_fetch': r['last_fetch'], 'error': r['error'], **({'needs': yt_needs} if n == 'youtube' and yt_needs else {})})
-    return {'switch': True, 'networks': out, 'google': google,
+                    'group': group, 'last_fetch': r['last_fetch'], 'error': r['error'],
+                    **({'needs': yt_needs} if n == 'youtube' and yt_needs else {})})
+    return {'switch': True, 'networks': out, 'google': google, 'handoff': signin_ok,
             'messenger': bool(sf.app_link(MESSENGER_APP)[0])}
+
+
+# What a network needs before its tap, in plain words, and which group the Connect screen shows it in (wizard-os#1816):
+# connected; ready (works right away on this Wizard); step (needs one thing: a username, a sign-in, a paid key);
+# unavailable (its sign-in can't work here: greyed, its tap opens the way that does).
+def _need(n, p, state, r, google, yt_needs, signin_ok):
+    paid = '' if r['provider'] else ' Posts need a paid Apify key.' if n in ('instagram', 'tiktok') else ''
+    if state == 'connected':
+        return ('' if r['provider'] else r['not_connected']), 'connected'
+    if state == 'blocked':
+        return f'Its sign-in is blocked from this server. Tap for another way: {WAY[n]}.' + paid, 'unavailable'
+    if n == 'x' and p == 'signin':
+        if not signin_ok:
+            return 'Needs a SocialData key (paid): signing in to X isn\'t available on this Wizard.', 'step'
+        return 'Sign in to X in your Wizard\'s browser (free), or add a SocialData key (paid, most reliable).', 'step'
+    if state == 'unavailable':
+        return f'Signing in isn\'t available on this Wizard. Tap to {WAY[n]}.' + paid, 'unavailable'
+    if p == 'signin':
+        return 'Needs your sign-in once, in your Wizard\'s browser (free); Social only reads who you follow.' + paid, 'step'
+    if n == 'youtube':
+        if not google:
+            return 'Needs the Google app with your Google account (or paste channel links under More ways).', 'step'
+        if yt_needs == 'google_scope':
+            return 'Needs YouTube switched on for your account in the Google app: tap to open that step.', 'step'
+        return 'Works now: allow once, then Social reads the channels you subscribe to through your Google app.', 'ready'
+    if p in ('public', 'socialdata'):
+        return ('Works now: tap to import.' if state == 'found' else 'Works now: needs only your username.'), 'ready'
+    return r['not_connected'], 'step'
 
 
 # ----- X: the following list of a username, through SocialData (public, no sign-in) -----
@@ -232,6 +253,26 @@ def _browser(method, path, body=None):
     return d if isinstance(d, dict) else {}
 
 
+_HANDOFF = {'key': None, 'at': 0.0, 'value': False}
+
+
+def handoff_ready():
+    """True when this Wizard's Browser app answers the owner sign-in handoff (Browser 155.0.8059.45+, wizard-os#1816).
+    The Browser preinstalled by older WizardOS releases has no handoff and no address in the grants file: then every
+    sign-in path is greyed out on the Connect screen instead of opening a sheet that can't work. Asked once a minute."""
+    link = sf.app_link(BROWSER_APP)
+    if not link[0]:
+        return False
+    if _HANDOFF['key'] == link and time.time() - _HANDOFF['at'] < 60:
+        return _HANDOFF['value']
+    try:
+        ok = isinstance(_browser('GET', HANDOFF_PATH), dict)
+    except ValueError:
+        ok = False
+    _HANDOFF.update(key=link, at=time.time(), value=ok)
+    return ok
+
+
 def _page(network, handle):
     login, following = SIGNIN[network]
     return following.format(u=quote(handle)) if handle and '{u}' in following else (following if '{u}' not in following else login)
@@ -263,13 +304,26 @@ def view_link(handoff):
 # A sign-in page the network refuses to this Wizard's connection (wizard-social#27): Instagram answers its login page
 # with HTTP 429 to data-center addresses, which the Browser app's Chrome shows as its error page (chrome-error://,
 # "This page isn't working · HTTP ERROR 429"), or its own "Please wait a few minutes" page.
-BLOCK_PAGE = re.compile(r'HTTP ERROR (?:403|429)\b|Please wait a few minutes before you try again', re.I)
+# Reddit answers them with its own "You've been blocked by network security" page (wizard-os#1816).
+BLOCK_PAGE = re.compile(r'HTTP ERROR (?:403|429)\b|Please wait a few minutes before you try again|'
+                        r'You(?:\'|’)ve been blocked by network security', re.I)
 
 
 def blocked_message(network):
     n = sf.NETWORKS[network]
     return (f'{n} blocks sign-in from servers in data centers, which is where this Wizard runs. '
             'It works when Wizard runs on a computer at home.')
+
+
+# The way that still works on this Wizard when a network's sign-in can't (no handoff, or blocked) (wizard-os#1816).
+WAY = {'instagram': 'use your Instagram download file', 'tiktok': 'use your TikTok download file',
+       'reddit': 'paste the subreddits you read', 'x': 'add a SocialData key (paid)'}
+OTHER_WAY = {n: w[0].upper() + w[1:] + ' instead.' for n, w in WAY.items()}
+
+
+def unavailable_message(network):
+    return (f'Signing in to {sf.NETWORKS[network]} isn\'t available on this Wizard: its Browser app has no sign-in handoff '
+            '(a newer Browser app has it). ' + OTHER_WAY[network])
 
 
 def _blocked_page(page):
@@ -310,6 +364,12 @@ def signin_link(data_dir, network, known=None, handle=None):
         raise ValueError(f'{sf.NETWORKS.get(network, network)} needs no sign-in: import it with its username.')
     handle = handle or found(data_dir, known).get(network, (None, None))[0]
     login, page = SIGNIN[network][0], _page(network, handle)
+    if not handoff_ready():  # an older Browser app (or none): no sign-in from Social here, say so plainly (wizard-os#1816)
+        return {'network': network, 'unavailable': True, 'handoff_url': None, 'view_url': None, 'page': page, 'login': login,
+                'handle': handle, 'read_only': True, 'message': unavailable_message(network),
+                'next': ('This Wizard\'s Browser app has no sign-in handoff, so the owner cannot sign in from Social. Do not '
+                         'send a sign-in link. If your own browser tools are signed in to this page, read it and call '
+                         'social_import_following with the accounts; otherwise tell the owner: ' + OTHER_WAY[network])}
     handoff = None
     try:
         d = _browser('POST', HANDOFF_PATH, {'url': page, 'reason': f'Sign in to {sf.NETWORKS[network]} for Social'})
@@ -413,6 +473,8 @@ def import_following(data_dir, network, username=None, accounts=None, known=None
     if typed and not handle:
         raise ValueError(f'That is not a {sf.NETWORKS[network]} username.')
     if by_signin(network):
+        if not handoff_ready():  # no sign-in possible from here: the way that works instead, never a dead-end sheet
+            return dict(signin_link(data_dir, network, known, handle), needs='unavailable')
         done = None if typed else signin_finish(data_dir, network)
         if done and not done.get('waiting'):
             return done
