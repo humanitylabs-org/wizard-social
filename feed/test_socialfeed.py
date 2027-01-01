@@ -418,6 +418,8 @@ class SocialFeedTests(unittest.TestCase):
                 self.assertEqual((private['found'], private['source'], private['post']['text']), (True, 'socialdata', 'A fixture post only SocialData can read.'))
                 agent = self.mcp_tool('social_post_get', {'url': f'https://x.com/a/status/{fx}', 'replies': True})
                 self.assertEqual((agent['post']['id'], len(agent['replies']['items']), agent['replies']['next_cursor']), (f'x:{fx}', 2, '1'))
+                # wizard-os#2017: the agent can send the owner straight to this post in Social.
+                self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(agent['link']).query), {'open': ['wizard-social'], 'page': ['?post=' + urllib.parse.quote(agent['url'], safe='')]})
                 self.assertFalse(self.mcp_tool('social_post_get', {'url': gone})['found'])
                 link = f'https://x.com/fixture_poster/status/{fx}'
                 keyed = requests.get(u + '/api/post', params={'url': link}).json()

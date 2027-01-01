@@ -14,7 +14,7 @@ import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 try:
     import requests  # noqa: F401
@@ -28,7 +28,7 @@ import xpost  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('SOCIAL_DATA', str(Path.home() / '.hermes/data/apps/wizard-social')))
-VERSION = '0.4.17'
+VERSION = '0.4.18'
 BASE = os.environ.get('SOCIAL_BASE', '/wizard-social').rstrip('/')  # '' when installed: the Wizard gateway strips /<app>/
 PORT = int(os.environ.get('SOCIAL_PORT', '9197'))
 BIND = os.environ.get('SOCIAL_BIND', '127.0.0.1')
@@ -230,7 +230,8 @@ CONNECT_TOOLS = [
 
 POST_TOOLS = [
     {'name': 'social_post_get', 'description': 'One X post from its link (x.com or twitter.com /<user>/status/<id>), read the way Social shows it'
-                                               ': text, author, photos and video, the quoted post and counts. Free (X\'s public embed). '
+                                               ': text, author, photos and video, the quoted post and counts. Free (X\'s public embed). `link` opens '
+                                               'it in Social: when you mention the post to the owner, give it as a Markdown link, copied exactly. '
                                                'found: false with a plain message when the post is deleted or private. replies: true also '
                                                'returns one page of its top-level replies from SocialData (paid per reply, needs the owner\'s '
                                                'key): ask for them only when the owner wants the replies; next_cursor pages on.',
@@ -253,6 +254,9 @@ def post_get(url, with_replies=False, cursor=None):
     if with_replies and out['found']:
         page = xpost.replies(DATA, url, cursor, receipt=receipt)
         out['replies'] = dict(out['replies'], items=page['replies'], next_cursor=page['next_cursor'])
+    if out['found']:
+        # Opens this post in Social inside Wizard (wizard-os#2017, wizard-os spec/ITEM_LINKS.md; static/app.js postLink).
+        out['link'] = '/wizard-os-home/?open=wizard-social&page=' + quote('?post=' + quote(out['url'], safe=''), safe='')
     return out
 
 
